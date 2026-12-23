@@ -1,12 +1,12 @@
 {
   "name": "itypora",
-  "version": "0.4.7",
+  "version": "1.0.0",
   "private": true,
   "description": "A local-first Markdown desktop editor",
   "keywords": [
     "markdown",
     "editor",
-    "electron",
+    "tauri",
     "wysiwyg",
     "typora-theme",
     "desktop"
@@ -28,7 +28,7 @@
     "icon": "electron scripts/icon.mjs",
     "themes:bundle": "node scripts/bundle-themes.mjs",
     "dev": "npm run assets && vite --host 127.0.0.1",
-    "desktop": "npm run build && electron .",
+    "desktop": "npm run build && cargo run --manifest-path src-tauri/Cargo.toml",
     "build": "npm run assets && tsc --noEmit && vite build",
     "test": "node --test tests/*.test.cjs",
     "test:desktop": "npm run build && node tests/desktop.mjs",
@@ -53,10 +53,13 @@
     "test:zoom": "npm run build && node tests/zoom-viewer.mjs",
     "test:export": "npm run build && node tests/export.mjs",
     "test:images": "npm run build && node tests/image-paths.mjs",
-    "pack": "npm run build && electron-builder --dir",
-    "dist": "npm run build && electron-builder"
+    "pack": "tauri build --no-bundle",
+    "dist": "tauri build",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "test:tauri": "node tests/tauri.mjs"
   },
   "dependencies": {
+    "@tauri-apps/api": "^2.13.0",
     "codemirror": "5.65.21",
     "dompurify": "^3.4.16",
     "postcss": "^8.5.28",
@@ -70,104 +73,13 @@
     "@mathjax/mathjax-mhchem-font-extension": "4.1.0",
     "@mathjax/mathjax-newcm-font": "4.1.0",
     "@playwright/test": "^1.63.0",
+    "@tauri-apps/cli": "^2.13.1",
     "@types/codemirror": "5.60.17",
     "@types/node": "^24.0.0",
     "electron": "^44.4.5",
-    "electron-builder": "^26.0.0",
     "mathjax": "4.1.0",
     "typescript": "^5.9.0",
     "vditor": "^4.0.0",
     "vite": "^7.0.0"
-  },
-  "build": {
-    "appId": "io.itypora.editor",
-    "productName": "ITypora",
-    "artifactName": "${productName}-${version}-${os}-${arch}.${ext}",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "dist/**/*",
-      "electron/**/*",
-      "package.json"
-    ],
-    "extraResources": [
-      "LICENSE",
-      "THIRD_PARTY_NOTICES.md",
-      { "from": "resources/themes", "to": "themes" }
-    ],
-    "asar": true,
-    "fileAssociations": [
-      { "ext": ["md", "markdown", "mdown"], "name": "Markdown", "description": "Markdown 文档", "role": "Editor", "mimeType": "text/markdown" }
-    ],
-    "publish": null,
-    "win": {
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "portable",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "icon": "build/icon.png"
-    },
-    "nsis": {
-      "oneClick": false,
-      "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
-      "artifactName": "${productName}-${version}-${os}-${arch}-setup.${ext}"
-    },
-    "portable": {
-      "artifactName": "${productName}-${version}-${os}-${arch}-portable.${ext}"
-    },
-    "mac": {
-      "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "arm64",
-            "x64"
-          ]
-        },
-        {
-          "target": "zip",
-          "arch": [
-            "arm64",
-            "x64"
-          ]
-        }
-      ],
-      "category": "public.app-category.productivity",
-      "identity": "-",
-      "hardenedRuntime": false,
-      "icon": "build/icon-mac.png"
-    },
-    "linux": {
-      "target": [
-        {
-          "target": "AppImage",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "deb",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "category": "Office",
-      "synopsis": "Local-first Markdown editor",
-      "maintainer": "ITypora contributors <https://github.com/lhyf/ITypora>",
-      "icon": "build/icon.png"
-    }
   }
 }

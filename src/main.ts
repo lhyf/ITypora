@@ -1,3 +1,4 @@
+import './tauri';
 import Vditor from 'vditor';
 import 'vditor/dist/index.css';
 import './style.css';
@@ -696,7 +697,7 @@ async function action(name: string, file?: File | string) {
   if (name === 'typewriter') { await savePreferences({ typewriter: !preferences.typewriter }); return; }
   if (name === 'statistics') { flush(); info('字数统计', `<dl class="statistics"><dt>词数</dt><dd>${wordCount()}</dd><dt>字符（不含空格）</dt><dd>${Array.from(raw.replace(/\s/g, '')).length}</dd><dt>预计阅读</dt><dd>${Math.max(1, Math.ceil(wordCount() / preferences.readingSpeed))} 分钟</dd><dt>行数</dt><dd>${raw ? raw.split('\n').length : 0}</dd></dl><p>词数按汉字和英文单词估算，不计代码块。</p>`); return; }
   if (name === 'help') { info('Markdown 快捷参考', '<p>输入标记后按空格即可即时排版。</p><pre># 一级标题\n## 二级标题\n**加粗**　*斜体*\n- 无序列表\n1. 有序列表\n- [ ] 任务列表\n> 引用\n[链接](https://example.com)</pre><p>Ctrl+/ 切换源码 · F8 专注模式 · F9 打字机模式</p>'); return; }
-  if (name === 'about') { info(`ITypora ${__APP_VERSION__}`, '<p>本地 Markdown 编辑器。</p><p>基于 Electron 和 Vditor 独立实现，支持导入 Typora CSS 主题。与 Typora 项目无隶属关系。</p>'); return; }
+  if (name === 'about') { info(`ITypora ${__APP_VERSION__}`, '<p>本地 Markdown 编辑器。</p><p>基于 Rust、Tauri 和 Vditor 独立实现，支持导入 Typora CSS 主题。与 Typora 项目无隶属关系。</p>'); return; }
   await run(async () => {
     if (name === 'close') { desktop?.update(raw, dirty()); await desktop?.close(); }
     else if (name === 'source') await changeMode(mode === 'source' ? preferences.mode === 'wysiwyg' ? 'wysiwyg' : 'ir' : 'source');
@@ -756,6 +757,7 @@ $('#browser-open').addEventListener('change', () => void run(async () => {
   if (file.size > 10 * 1024 * 1024) throw new Error('文件不能超过 10 MB');
   await loadDocument({ path: file.name, content: await file.text(), dirty: false, recent: [] });
 }));
+window.addEventListener('desktop-error', e => toast((e as CustomEvent).detail));
 desktop?.onAction(action);
 desktop?.onOpenFile(file => { pendingOpenFiles.push(file); openNextRequestedFile(); });
 desktop?.onRecent(files => { recent = files; renderFiles(); });

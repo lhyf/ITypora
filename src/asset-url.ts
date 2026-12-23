@@ -1,4 +1,4 @@
-// Local images load through the itypora-asset protocol (electron/main.cjs),
+// Local images load through the itypora-asset protocol (src-tauri/src/assets.rs),
 // which resolves the path as written in the Markdown against the current
 // document, as Typora does: beside it, above it (../assets/a.png) or absolute
 // (E:\a.png, file:///E:/a.png). The path rides in the query, where the browser

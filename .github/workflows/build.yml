@@ -1,11 +1,8 @@
-# Builds installers for Windows, macOS and Linux on every push and pull request
-# (downloadable from the run's artifacts). Pushing a tag such as v0.4.0 also
-# publishes them as a GitHub Release, with the notes from CHANGELOG.md.
 name: Build
 
 on:
   push:
-    branches: [master, main]
+    branches: [master, main, tauri-v1]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
@@ -17,16 +14,22 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
+
 jobs:
   package:
-    name: Package (${{ matrix.name }})
+    name: Native editor (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { name: Windows, os: windows-latest, target: --win }
-          - { name: macOS, os: macos-latest, target: --mac }
-          - { name: Linux, os: ubuntu-latest, target: --linux }
+          - { name: Windows, os: windows-latest, target: x86_64-pc-windows-msvc, bundles: nsis }
+          - { name: Linux, os: ubuntu-24.04, target: x86_64-unknown-linux-gnu, bundles: 'deb,appimage' }
+          - { name: mac-x64, os: macos-26-intel, target: x86_64-apple-darwin, bundles: dmg }
+          - { name: mac-arm64, os: macos-26-intel, target: aarch64-apple-darwin, bundles: dmg }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -34,55 +37,78 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev libssl-dev xvfb
+      - run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri -> target
+          key: ${{ matrix.target }}
       - run: npm ci
-      - name: Tag matches package.json version
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Validate package and tag versions
         shell: bash
         run: |
           version=$(node -p "require('./package.json').version")
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "::error::Tag $GITHUB_REF_NAME does not match package.json version $version"
-            exit 1
-          fi
+          test "$version" = "$(node -p "require('./src-tauri/tauri.conf.json').version")"
+          grep -Fx "version = \"$version\"" src-tauri/Cargo.toml
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then test "v$version" = "$GITHUB_REF_NAME"; fi
       - run: npm test
       - run: npm run build
-      - name: Package
-        # Unsigned: Windows builds carry no certificate, macOS builds are
-        # ad-hoc signed (package.json build.mac.identity).
-        run: npx electron-builder ${{ matrix.target }} --publish never
+      - if: matrix.name != 'mac-arm64'
+        run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - if: matrix.name != 'mac-arm64'
+        run: cargo build --manifest-path src-tauri/Cargo.toml --locked --features integration
+      - if: matrix.name == 'Windows'
+        name: WebView2 file and navigation tests
+        timeout-minutes: 6
+        run: node tests/tauri.mjs
+      - if: matrix.name == 'Linux' || matrix.name == 'mac-x64'
+        name: Native WebKit smoke test
+        timeout-minutes: 5
         env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          WEBKIT_DISABLE_DMABUF_RENDERER: "1"
+        run: |
+          if [ "$RUNNER_OS" = Linux ]; then
+            dbus-run-session -- xvfb-run -a node tests/tauri-smoke.mjs
+          else
+            node tests/tauri-smoke.mjs
+          fi
+      - name: Build Tauri desktop packages
+        shell: bash
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then export APPLE_SIGNING_IDENTITY="-"; fi
+          npx tauri build --target ${{ matrix.target }} --bundles "${{ matrix.bundles }}" --ci
+      - name: Prepare downloads
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          base="release/ITypora-$version"
+          out="src-tauri/target/${{ matrix.target }}/release"
+          mkdir -p release
+          case "$RUNNER_OS" in
+            Windows)
+              cp "$out"/bundle/nsis/*.exe "$base-win-x64-setup.exe"
+              cp "$out/itypora.exe" "$base-win-x64-portable.exe"
+              ;;
+            Linux)
+              cp "$out"/bundle/deb/*.deb "$base-linux-amd64.deb"
+              cp "$out"/bundle/appimage/*.AppImage "$base-linux-x86_64.AppImage"
+              ;;
+            macOS)
+              cp "$out"/bundle/dmg/*.dmg "$base-${{ matrix.name }}.dmg"
+              ditto -c -k --sequesterRsrc --keepParent "$out/bundle/macos/ITypora.app" "$base-${{ matrix.name }}.zip"
+              ;;
+          esac
       - uses: actions/upload-artifact@v4
         with:
           name: ITypora-${{ matrix.name }}
           if-no-files-found: error
-          path: |
-            release/*.exe
-            release/*.dmg
-            release/*.zip
-            release/*.AppImage
-            release/*.deb
+          path: release/*
 
-  desktop-tests:
-    name: Desktop tests (${{ matrix.os }})
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 24
-          cache: npm
-      - run: npm ci
-      - run: npm run build
-      - name: Integration tests
-        shell: bash
-        run: |
-          run() { if [ "$RUNNER_OS" = Linux ]; then xvfb-run --auto-servernum node "$@"; else node "$@"; fi; }
-          for test in desktop preferences sidebar drop-open open-file bundled-themes updates; do run "tests/$test.mjs"; done
 
   release:
     name: GitHub Release

@@ -1,0 +1,55 @@
+[package]
+name = "itypora"
+version = "1.0.0"
+description = "Local-first Markdown editor"
+authors = ["ITypora contributors"]
+license = "MIT"
+edition = "2021"
+default-run = "itypora"
+
+[features]
+integration = []
+
+[build-dependencies]
+serde_json = "1"
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["custom-protocol"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+tempfile = "3"
+url = "2"
+percent-encoding = "2"
+uuid = { version = "1", features = ["v4"] }
+regex = "1"
+dirs = "6"
+semver = "1"
+open = "5"
+ureq = "3"
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.39"
+windows = "0.62"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+webkit2gtk = "3"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSPrintInfo","NSPrintOperation"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSURL", "NSString","NSDictionary","NSGeometry"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["WKWebView"] }
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+strip = true
+opt-level = "s"
+lto = "thin"
+codegen-units = 8

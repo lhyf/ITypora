@@ -1,0 +1,20 @@
+[
+  {
+    "id": "paper",
+    "name": "素纸",
+    "fileName": "素纸.css",
+    "css": ":root {\n  --bg-color: #fff;\n  --text-color: #333;\n  --side-bar-bg-color: #f5f5f5;\n  --control-text-color: #888;\n  --window-border-color: #e7e7e7;\n  --primary-color: #58754e;\n  --active-file-bg-color: #e9ece6;\n  --code: #f5f5f5;\n}\n"
+  },
+  {
+    "id": "sepia",
+    "name": "暖砂",
+    "fileName": "暖砂.css",
+    "css": ":root {\n  --bg-color: #f8f3e7;\n  --text-color: #635b4e;\n  --side-bar-bg-color: #f0ebdf;\n  --control-text-color: #a49985;\n  --window-border-color: #e9e2d3;\n  --primary-color: #8c7751;\n  --active-file-bg-color: #e8e0cf;\n  --code: #f0e9d9;\n}\n"
+  },
+  {
+    "id": "night",
+    "name": "夜读",
+    "fileName": "夜读.css",
+    "css": ":root {\n  --bg-color: #252b29;\n  --text-color: #c8d0c8;\n  --side-bar-bg-color: #202522;\n  --control-text-color: #869185;\n  --window-border-color: #373e37;\n  --primary-color: #98b788;\n  --active-file-bg-color: #354131;\n  --code: #202522;\n}\n"
+  }
+]

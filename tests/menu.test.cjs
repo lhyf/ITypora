@@ -1,11 +1,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const fs = require('node:fs');
-const vm = require('node:vm');
 const { formatEdit } = require('../src/formatting.mjs');
-const sandbox = { module: { exports: {} }, process: { platform: 'win32' }, require: () => ({ Menu: { buildFromTemplate: template => template } }) };
-vm.runInNewContext(fs.readFileSync(require.resolve('../electron/menu.cjs'), 'utf8'), sandbox);
-const createMenu = sandbox.module.exports.createMenu;
+const { menuTemplate } = require('../src/menu.mjs');
+const createMenu = (_callback, themes, recent, view) => menuTemplate(themes, recent, view);
 const flatten = items => items.flatMap(item => [item, ...(item.submenu ? flatten(item.submenu) : [])]);
 
 test('menu commands and shortcuts are unique, context-sensitive actions are disabled outside their targets', () => {
