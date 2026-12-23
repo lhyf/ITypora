@@ -201,10 +201,19 @@ try {
   await menu('preferences');
   await menu('preferences');
   expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(1);
+  await expect(page.locator('#preferences #search')).toBeFocused();
   await page.keyboard.press('Escape');
+  await expect(page.locator('#preferences')).toBeHidden();
   await expect.poll(source.focused).toBe(true);
   expect(await state()).toEqual(before);
   await source.toHaveValue(text);
+  // A native menu may blur CodeMirror before its command reaches the renderer.
+  await page.evaluate(() => document.activeElement.blur());
+  await menu('preferences');
+  await expect(page.locator('#preferences #search')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect.poll(source.focused).toBe(true);
+  expect(await state()).toEqual(before);
   await page.keyboard.insertText('替换文字');
   await menu('preferences');
   await page.locator('#close').click();

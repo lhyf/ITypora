@@ -176,9 +176,12 @@ function showPreferences(section: string) {
   if (!preferencesPage || $<HTMLDialogElement>('#table-dialog').open) return;
   if ($('#preferences').hidden) {
     flush();
-    preferencesFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // Native menus can temporarily leave focus on body. It can't restore the
+    // editor's keyboard focus when Preferences closes.
+    const active = document.activeElement;
+    preferencesFocus = active instanceof HTMLElement && active !== document.body ? active : null;
     const current = window.getSelection();
-    preferencesSelection = current?.rangeCount && document.querySelector('#write')?.contains(current.anchorNode) ? current.getRangeAt(0).cloneRange() : null;
+    preferencesSelection = mode !== 'source' && current?.rangeCount && document.querySelector('#write')?.contains(current.anchorNode) ? current.getRangeAt(0).cloneRange() : null;
     preferencesScroll = (mode === 'source' ? source : document.querySelector<HTMLElement>('#write'))?.scrollTop || 0;
     $('.workspace').inert = true;
     $('.statusbar').inert = true;
