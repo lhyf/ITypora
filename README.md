@@ -10,7 +10,7 @@
 
 本地优先的 Markdown 桌面编辑器：即时渲染、所见即所得、源码三种编辑模式，可以直接导入 Typora 的 CSS 主题，导出 HTML 和 PDF。支持 Windows、macOS 和 Linux。
 
-ITypora 基于 Electron 与 Vditor 独立实现，使用自己的界面和素材，**与 Typora 项目没有任何关联**。
+ITypora 基于 Rust、Tauri 与 Vditor 独立实现，使用自己的界面和素材，**与 Typora 项目没有任何关联**。
 
 ![ITypora 浅色主题](docs/images/screenshot-light.png)
 
@@ -37,7 +37,7 @@ ITypora 基于 Electron 与 Vditor 独立实现，使用自己的界面和素材
 - **Windows**：SmartScreen 提示“已保护你的电脑”时，点“更多信息 → 仍要运行”。
 - **macOS**：把 ITypora 拖进“应用程序”后，在终端执行一次
   `xattr -dr com.apple.quarantine /Applications/ITypora.app`，之后即可正常打开。
-- **Linux**：AppImage 需要先 `chmod +x ITypora-*.AppImage`。部分发行版（如 Ubuntu 24.04）限制了沙箱，启动报 sandbox 错误时可加 `--no-sandbox` 参数，或改用 `.deb` 安装包（`sudo apt install ./ITypora-*.deb`）。
+- **Linux** 运行 AppImage 前请执行 `chmod +x ITypora-*.AppImage`。也可通过 `sudo apt install ./ITypora-*.deb` 安装。
 
 ## 功能
 
@@ -123,7 +123,7 @@ Esc 退出专注模式和放大查看。
 
 ## 从源码构建
 
-需要 Node.js 22.12 或更高版本（开发使用 Node.js 24）。
+使用 Node.js 22.12+、稳定版 Rust 和 [Tauri 2 平台依赖](https://v2.tauri.app/start/prerequisites/)。Windows 开发环境需要 MSVC 工具链、Windows SDK 与 WebView2。
 
 ```sh
 git clone https://github.com/lhyf/ITypora.git
@@ -133,16 +133,23 @@ npm run desktop     # 构建并启动桌面版
 ```
 
 - `npm run dev`：在浏览器中预览界面（文件夹、草稿恢复、主题导入等功能需要桌面版）。
-- `npm run pack`：生成可直接运行的目录，例如 Windows 的 `release/win-unpacked/ITypora.exe`。
-- `npm run dist`：在当前系统上生成安装包（Windows NSIS/便携版、macOS DMG/ZIP、Linux AppImage/DEB）。
+- `npm run pack` 生成原生可执行文件，例如 Windows 的 `src-tauri/target/release/itypora.exe`。
+- `npm run dist` 在当前系统上生成安装包。GitHub Actions 还会提供 Windows 便携版和 macOS ZIP。
 
-首次安装依赖和打包需要联网下载 Electron；打包后的应用可以完全离线使用。
+桌面版使用操作系统的 WebView。Windows 便携版需要 Microsoft Edge WebView2 Runtime，安装版会检查所需运行环境。编辑、渲染、主题和导出均可离线使用。
 
 ## 测试
 
 ```sh
 npm test                 # 单元测试
-npm run test:desktop     # 以下为真实 Electron 窗口的集成测试
+npm run build
+npm run test:rust       # 文档、草稿、图片与配置
+cargo build --manifest-path src-tauri/Cargo.toml --features integration
+npm run test:tauri      # Windows 真机 WebView2 集成测试
+node tests/tauri-smoke.mjs  # macOS 或 Linux 原生窗口测试
+
+# 以下使用保留的 Electron 基线窗口验证编辑器行为
+npm run test:desktop
 npm run test:open-file
 npm run test:drop
 npm run test:navigation
@@ -171,16 +178,17 @@ npm run test:images
 ## 项目结构
 
 ```text
-electron/     主进程：窗口、菜单、受限 IPC、本地文件、主题编译、导出
+src-tauri/    Rust 桌面程序，管理窗口、菜单、文件、偏好设置、图片和导出
+electron/     旧版对照测试和图标工具，发行包不包含 Electron
 src/          渲染进程：编辑模式、渲染修饰、源码模式、导出、样式
 scripts/      离线编辑器资源准备、Vditor 构建时补丁、图标生成（npm run icon）
 build/        应用图标（SVG 源文件与各平台 PNG）
-tests/        单元测试与真实 Electron 集成测试
+tests/        单元测试、Tauri 原生窗口测试和旧版对照测试
 examples/     完整格式样本与示例主题
 docs/         验证记录与路线图
 ```
 
-技术栈：Electron、TypeScript、Vite、Vditor、CodeMirror 5、MathJax、PostCSS。
+技术栈包括 Rust、Tauri、TypeScript、Vite、Vditor、CodeMirror 5、MathJax、PostCSS。
 
 ## 已知限制
 

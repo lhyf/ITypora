@@ -7,7 +7,8 @@ Primary components:
 
 | Component | License | Source |
 | --- | --- | --- |
-| Electron | MIT and bundled Chromium/Node.js notices | https://github.com/electron/electron |
+| Tauri and official plugins | MIT or Apache-2.0 | https://github.com/tauri-apps/tauri |
+| Electron (development and comparison tests only) | MIT | https://github.com/electron/electron |
 | Vditor | MIT | https://github.com/Vanessa219/vditor |
 | DOMPurify | Apache-2.0 OR MPL-2.0 | https://github.com/cure53/DOMPurify |
 | CodeMirror 5 | MIT | https://github.com/codemirror/codemirror5 |

@@ -134,43 +134,47 @@ fn pdf(w: &Window, html: String, path: &Path) -> Result<()> {
 
 #[cfg(windows)]
 fn print_to_file(printer: &Window, target: &Path) -> Result<()> {
-    use webview2_com::{
-        Microsoft::Web::WebView2::Win32::{ICoreWebView2Environment6, ICoreWebView2_7},
-        PrintToPdfCompletedHandler,
-    };
-    use windows::core::{Interface, HSTRING};
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    use windows::core::HSTRING;
+
+    // WebView2's basic PrintToPdf settings omit the heading outline. Use the
+    // same Chromium print options as 0.4.7, locally on the isolated print view.
+    let options = json!({
+        "paperWidth":210.0/25.4, "paperHeight":297.0/25.4,
+        "printBackground":true, "preferCSSPageSize":true,
+        "generateDocumentOutline":true, "generateTaggedPDF":true
+    });
     let (tx, rx) = mpsc::channel();
-    let output = HSTRING::from(target.as_os_str());
     printer
         .with_webview(move |view| {
             let complete = tx.clone();
-            // WebView2 COM interfaces must be used on the window's own GUI thread.
+            // COM calls run on the WebView's GUI thread. Decode and write on the worker.
             let start = || unsafe {
-                let webview: ICoreWebView2_7 = view.controller().CoreWebView2()?.cast()?;
-                let env: ICoreWebView2Environment6 = view.environment().cast()?;
-                let config = env.CreatePrintSettings()?;
-                config.SetShouldPrintBackgrounds(true)?;
-                config.SetPageWidth(210.0 / 25.4)?;
-                config.SetPageHeight(297.0 / 25.4)?;
-                let handler =
-                    PrintToPdfCompletedHandler::create(Box::new(move |status, success| {
-                        let _ = complete.send(status.map_err(err).and_then(|_| {
-                            if success {
-                                Ok(())
-                            } else {
-                                Err("打印 PDF 失败".into())
-                            }
-                        }));
+                let webview = view.controller().CoreWebView2()?;
+                let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                    move |status, value| {
+                        let _ = complete.send(status.map(|_| value).map_err(err));
                         Ok(())
-                    }));
-                webview.PrintToPdf(&output, &config, &handler)
+                    },
+                ));
+                webview.CallDevToolsProtocolMethod(
+                    &HSTRING::from("Page.printToPDF"),
+                    &HSTRING::from(options.to_string()),
+                    &handler,
+                )
             };
             if let Err(error) = start() {
                 let _ = tx.send(Err(err(error)));
             }
         })
         .map_err(err)?;
-    rx.recv_timeout(Duration::from_secs(120)).map_err(err)?
+    let body = rx.recv_timeout(Duration::from_secs(120)).map_err(err)??;
+    let result: Value = serde_json::from_str(&body).map_err(err)?;
+    let bytes = STANDARD
+        .decode(result["data"].as_str().ok_or("WebView2 未返回 PDF 数据")?)
+        .map_err(err)?;
+    std::fs::write(target, bytes).map_err(err)
 }
 
 #[cfg(target_os = "linux")]

@@ -11,7 +11,7 @@
 
 ## 开发环境
 
-需要 Node.js 22.12 或更高版本（开发使用 Node.js 24）和 Git。
+需要 Node.js 22.12 或更高版本、Git、稳定版 Rust 和 [Tauri 2 平台依赖](https://v2.tauri.app/start/prerequisites/)。
 
 ```sh
 git clone https://github.com/lhyf/ITypora.git
@@ -26,17 +26,18 @@ npm run desktop    # 构建并启动桌面版
 
 | 目录 | 内容 |
 | --- | --- |
-| `electron/` | 主进程：窗口、菜单、IPC、文件读写、主题编译、导出、本地图片协议 |
+| `src-tauri/` | 原生窗口、菜单、文件、草稿、主题、图片和导出 |
+| `electron/` | 旧版对照测试和图标工具 |
 | `src/` | 渲染进程：编辑器挂载、渲染修饰（`rendering.ts`）、源码模式、导出（`export.ts`）、放大查看、样式 |
 | `scripts/` | 资源准备、Vditor 构建时补丁（`vditor-patch.mjs`）、图标生成（`icon.mjs`） |
 | `build/` | 应用图标：`icon.png`（Windows、Linux）和 `icon-mac.png`（macOS），由 `npm run icon` 从 `scripts/icon.mjs` 生成，同时更新窗口图标 `electron/icon.png` |
-| `tests/` | `*.test.cjs` 为 Node 单元测试，其余 `*.mjs` 通过 Playwright 驱动真实 Electron 窗口 |
+| `tests/` | Node 单元测试、Tauri 原生窗口测试及旧版对照测试 |
 | `examples/` | 完整格式样本 `Markdown兼容性与显示测试.md`，大部分渲染测试以它为依据 |
 
 ## 代码约定
 
 - 使用 TypeScript（渲染进程）和 CommonJS（主进程），与周围代码保持一致的命名、注释密度和写法。
-- 渲染进程运行在沙箱中，只能通过 `electron/preload.cjs` 暴露的受限 IPC 访问文件；不要放宽 `contextIsolation`、`sandbox` 或页面 CSP。
+- 用 `src/tauri.ts` 调用受限的 Rust 接口。文件对话框、拖放和文档状态按窗口隔离。保留页面 CSP、导航限制和最小化的 Tauri 权限。
 - 主题资源仅纳入已选定的 8 个主题 CSS 及其依赖，保留主题说明和可用的字体许可证；不要加入 Typora 的程序代码或与主题无关的应用素材。
 - 保存逻辑要保证“不修改就不改变文件”：未编辑的内容必须逐字节保留（见 `src/preserve.mjs` 和 `tests/save-preserve.mjs`）。
 
@@ -100,12 +101,7 @@ git push origin v0.4.1
 
 ### 代码签名（可选）
 
-目前安装包未签名：Windows 没有证书，macOS 使用临时签名（`build.mac.identity: "-"`）。有证书后：
-
-- **Windows**：在仓库 Secrets 中添加 `CSC_LINK`（证书 base64 或下载地址）和 `CSC_KEY_PASSWORD`，并在工作流的打包步骤中传入。
-- **macOS**：删除 `package.json` 中的 `"identity": "-"`，添加 `CSC_LINK`、`CSC_KEY_PASSWORD`，以及公证所需的 `APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD`、`APPLE_TEAM_ID`，并开启 `hardenedRuntime`。
-
-详见 electron-builder 的 [代码签名文档](https://www.electron.build/code-signing)。
+Windows 安装包未签名，macOS 使用临时签名。正式签名请参考 [Tauri 分发指南](https://v2.tauri.app/distribute/)。
 
 ## 许可证
 

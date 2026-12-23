@@ -16,4 +16,5 @@
 - **Windows**：SmartScreen 提示时点“更多信息 → 仍要运行”。 If SmartScreen warns, choose *More info → Run anyway*.
 - **macOS**：把 ITypora 拖入“应用程序”后，在终端执行 / after moving ITypora to Applications, run:
   `xattr -dr com.apple.quarantine /Applications/ITypora.app`
-- **Linux AppImage**：`chmod +x ITypora-*.AppImage` 后运行；若提示 sandbox 错误，加 `--no-sandbox` 启动。 Make it executable; if it reports a sandbox error, start it with `--no-sandbox`.
+- **Linux AppImage** 运行前请执行 `chmod +x ITypora-*.AppImage`。 Make the file executable before starting it.
+- **Windows** 便携版需要 Microsoft Edge WebView2 Runtime。 The portable build requires the WebView2 Runtime.

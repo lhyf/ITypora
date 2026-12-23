@@ -10,7 +10,7 @@
 
 A local-first Markdown desktop editor with live-preview, WYSIWYG and source modes. It imports Typora CSS themes and exports HTML and PDF. Runs on Windows, macOS and Linux.
 
-ITypora is an independent implementation built on Electron and Vditor, with its own interface and assets. **It is not affiliated with Typora.** The interface is currently in Chinese.
+ITypora is an independent implementation built on Rust, Tauri and Vditor, with its own interface and assets. **It is not affiliated with Typora.** The interface is currently in Chinese.
 
 ![ITypora with the light theme](docs/images/screenshot-light.png)
 
@@ -37,7 +37,8 @@ The installers are not code-signed yet, so the system may block the first launch
 - **Windows**: when SmartScreen says "Windows protected your PC", choose *More info → Run anyway*.
 - **macOS**: after moving ITypora to Applications, run once in Terminal:
   `xattr -dr com.apple.quarantine /Applications/ITypora.app`
-- **Linux**: make the AppImage executable (`chmod +x ITypora-*.AppImage`). Some distributions (e.g. Ubuntu 24.04) restrict the sandbox; if it fails with a sandbox error, start it with `--no-sandbox` or install the `.deb` instead (`sudo apt install ./ITypora-*.deb`).
+- On Linux, make the AppImage executable with `chmod +x ITypora-*.AppImage` or install the Debian package.
+- Windows portable builds require the Microsoft Edge WebView2 Runtime.
 
 ## Features
 
@@ -113,7 +114,7 @@ Drag the scrollbar at the right edge of the editor to navigate long documents in
 
 ## Building from source
 
-Requires Node.js 22.12 or later (developed with Node.js 24).
+Install Node.js 22.12+, stable Rust and the [Tauri 2 platform prerequisites](https://v2.tauri.app/start/prerequisites/).
 
 ```sh
 git clone https://github.com/lhyf/ITypora.git
@@ -123,10 +124,10 @@ npm run desktop     # build and start the desktop app
 ```
 
 - `npm run dev` previews the interface in a browser (folders, drafts and theme import need the desktop app).
-- `npm run pack` produces a runnable folder, e.g. `release/win-unpacked/ITypora.exe`.
+- `npm run pack` produces a native binary, e.g. `src-tauri/target/release/itypora.exe` on Windows.
 - `npm run dist` builds installers for the current system.
 
-Tests: `npm test` runs the unit tests; `npm run test:desktop`, `test:rendering`, `test:export` and the other `test:*` scripts drive the real Electron app (see `package.json`).
+Run `npm test`, `npm run build` and `npm run test:rust`. For native integration tests, build with `cargo build --manifest-path src-tauri/Cargo.toml --features integration`, then run `npm run test:tauri` on Windows or `node tests/tauri-smoke.mjs` on macOS and Linux. The Electron harness is retained for editor regression tests only.
 
 ## Continuous builds and releases
 

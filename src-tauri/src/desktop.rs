@@ -307,6 +307,19 @@ pub fn create(
                 .inner_size(size.width as f64 / scale, size.height as f64 / scale);
         }
     }
+    #[cfg(feature = "integration")]
+    if std::env::var_os("ITYPORA_SMOKE").is_some() {
+        eprintln!("Creating native window {label}");
+        builder=builder.initialization_script(r#"
+          const reportSmokeError = message => window.__TAURI_INTERNALS__.invoke('rpc',{operation:'smoke-log',payload:String(message)});
+          window.addEventListener('error',event=>reportSmokeError(event.message));
+          window.addEventListener('unhandledrejection',event=>reportSmokeError(event.reason));
+          window.addEventListener('load',()=>{
+            reportSmokeError('WebView loaded');
+            setTimeout(()=>reportSmokeError(document.querySelector('#toast')?.textContent || 'waiting for editor'),15000);
+          });
+        "#);
+    }
     let win = builder.build().map_err(|e| {
         state.lock().windows.remove(&label);
         err(e)

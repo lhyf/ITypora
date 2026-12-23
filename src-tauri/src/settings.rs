@@ -256,6 +256,40 @@ impl ThemeReader {
 mod tests {
     use super::*;
     #[test]
+    fn legacy_import_keeps_its_id_and_removed_themes_stay_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let folder = Settings::load(root.into()).unwrap().folder;
+        let id = uuid::Uuid::new_v4().to_string();
+        files::write_json(
+            &root.join("preferences.json"),
+            &json!({"theme":id,"mode":"wysiwyg"}),
+        )
+        .unwrap();
+        files::write_json(
+            &root.join("themes.json"),
+            &json!([{"fileName":"用户.css","id":id}]),
+        )
+        .unwrap();
+        fs::write(folder.join("用户.css"), "#write {color: blue}").unwrap();
+        fs::remove_file(folder.join("github.css")).unwrap();
+        for _ in 0..2 {
+            let store = Settings::load(root.into()).unwrap();
+            assert_eq!(store.settings["theme"], id);
+            assert_eq!(store.settings["mode"], "wysiwyg");
+            assert!(store
+                .themes
+                .iter()
+                .any(|t| t["id"] == id && t["fileName"] == "用户.css"));
+            assert!(!folder.join("github.css").exists());
+            assert_eq!(
+                fs::read_to_string(folder.join("用户.css")).unwrap(),
+                "#write {color: blue}"
+            );
+        }
+    }
+
+    #[test]
     fn settings_and_custom_themes_survive_migration() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = Settings::load(dir.path().into()).unwrap();

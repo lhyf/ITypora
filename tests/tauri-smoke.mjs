@@ -14,7 +14,7 @@ const original='# Title\n\n[Jump](#first)\n\n'+'Sample.\n\n'.repeat(45)+'<a id="
 await fs.writeFile(file,original);
 await fs.writeFile(other,'# Independent\n');
 const profile=path.join(root,'profile');
-const app=spawn(path.resolve('src-tauri/target/debug/itypora'),[file,other],{
+const app=spawn(path.resolve('src-tauri/target/debug/itypora'),[file],{
   env:{...process.env,ITYPORA_TEST_USER_DATA:profile,ITYPORA_SMOKE:'1'},stdio:'inherit',timeout:150000
 });
 const [code]=await once(app,'exit');

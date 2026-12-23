@@ -159,14 +159,35 @@ fn perform(w: Window, operation: &str, payload: Value) -> Result<Value> {
     if !state.lock().windows.contains_key(w.label()) {
         return Err("无法识别的编辑窗口".into());
     }
+    #[cfg(feature = "integration")]
+    if std::env::var_os("ITYPORA_SMOKE").is_some() {
+        eprintln!("{} {operation}", w.label());
+    }
     match operation {
+        #[cfg(feature = "integration")]
+        "smoke-log" if std::env::var_os("ITYPORA_SMOKE").is_some() => {
+            eprintln!("WebView: {payload}");
+            Ok(Value::Null)
+        }
+        #[cfg(feature = "integration")]
+        "smoke-open" if std::env::var_os("ITYPORA_SMOKE").is_some() => {
+            let second = state
+                .root
+                .parent()
+                .ok_or("Missing fixture")?
+                .join("Window.md");
+            desktop::request(w.app_handle(), vec![second])?;
+            Ok(Value::Null)
+        }
         "initialize" => desktop::initialize(&w, &state),
         "ready" => {
             desktop::ready(&w, &state)?;
             #[cfg(feature = "integration")]
             if std::env::var_os("ITYPORA_SMOKE").is_some() {
-                w.eval(include_str!("../../tests/native-smoke.js"))
-                    .map_err(err)?;
+                if let Err(error) = w.eval(include_str!("../../tests/native-smoke.js")) {
+                    eprintln!("WebView test error: {error}");
+                    w.app_handle().exit(1);
+                }
             }
             Ok(Value::Null)
         }

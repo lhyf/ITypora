@@ -48,7 +48,7 @@ try{
   browser=await waitFor(async()=>{
     if(app.exitCode!==null) throw new Error('ITypora exited: '+app.exitCode);
     return chromium.connectOverCDP('http://127.0.0.1:'+port,{timeout:2500}).catch(()=>null);
-  });
+  },90000);
   browser.contexts().forEach(c=>c.on('page',observe));
   const page=await waitFor(()=>pages()[0]);
   observe(page);
@@ -111,16 +111,40 @@ try{
   await expect(page.locator('#preferences')).toBeHidden();
   console.log('PASS source editing, preferences, shared themes and custom CSS');
   if (!provided) {
+    const fixture=path.join(dir,'Compatibility.md');
+    await fs.copyFile('examples/Markdown兼容性与显示测试.md',fixture);
+    await fs.cp('examples/markdown-test-assets',path.join(dir,'markdown-test-assets'),{recursive:true});
+    await once(launch(fixture),'exit');
+    const sample=await waitFor(()=>pages().find(p=>p!==page && p!==other));
+    await expect(sample.locator('#write svg[aria-roledescription]')).toHaveCount(8,{timeout:60000});
+    await expect(sample.locator('#write mjx-container')).toHaveCount(10,{timeout:30000});
+    await expect.poll(()=>sample.locator('#write img').evaluateAll(images=>images.filter(img=>img.naturalWidth>0).length)).toBe(3);
+    console.log('PASS Markdown compatibility sample with 8 diagrams, 10 formulas and 3 local images');
     for(const kind of ['html','pdf']){
       const target=path.join(profile,'export.'+kind);
-      await page.evaluate(kind=>window.desktop.exportTarget(kind),kind);
-      const testHtml=await page.evaluate(()=>'<html><head><title>Test</title></head><body>'+document.querySelector('#write').outerHTML+'</body></html>');
-      await page.evaluate(html=>window.desktop.exportWrite(html),testHtml);
+      await sample.evaluate(kind=>{
+        const button=document.createElement('button');
+        button.dataset.action='export-'+kind;
+        document.body.append(button);
+        button.click();
+        button.remove();
+      },kind);
+      await expect(sample.locator('#toast')).toHaveText('已导出到 '+target,{timeout:60000});
       const bytes=await fs.readFile(target);
-      if(kind==='pdf') expect(bytes.subarray(0,5).toString()).toBe('%PDF-');
-      else expect(bytes.toString()).toContain('data:image/png;base64,');
+      if(kind==='pdf') {
+        expect(bytes.subarray(0,5).toString()).toBe('%PDF-');
+        expect(bytes.includes('/Outlines')).toBe(true);
+      } else {
+        expect(bytes.toString().match(/src="data:image\/png;base64,/g)).toHaveLength(3);
+        const html=bytes.toString();
+        expect(html).not.toContain('<script');
+        expect(html.slice(html.indexOf('<body'))).not.toContain('contenteditable=');
+      }
       console.log('PASS',kind,'export',bytes.length,'bytes');
     }
+    await sample.keyboard.press('Control+w');
+    await waitFor(()=>sample.isClosed());
+    await page.bringToFront();
   }
   await page.keyboard.press('Control+n');
   const blank=await waitFor(()=>pages().find(p=>p!==page && p!==other));

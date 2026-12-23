@@ -32,6 +32,7 @@ open = "5"
 ureq = "3"
 
 [target.'cfg(windows)'.dependencies]
+clipboard-win = "5"
 webview2-com = "0.39"
 windows = "0.62"
 

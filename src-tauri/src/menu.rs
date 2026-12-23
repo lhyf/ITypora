@@ -45,6 +45,7 @@ fn submenu(w: &WebviewWindow, spec: &Value) -> tauri::Result<Submenu<Wry>> {
             "cut" => Some(Native::cut(w, Some(label))?),
             "copy" => Some(Native::copy(w, Some(label))?),
             "paste" => Some(Native::paste(w, Some(label))?),
+            #[cfg(target_os = "macos")]
             "pasteAndMatchStyle" => Some(Native::paste_and_match_style(w, Some(label))?),
             "selectAll" => Some(Native::select_all(w, Some(label))?),
             _ => None,
@@ -108,6 +109,25 @@ pub fn dispatch(app: &tauri::AppHandle, event: tauri::menu::MenuEvent) {
     let id = event.id().as_ref();
     let state = app.state::<crate::desktop::Desktop>();
     let label = state.lock().active.clone();
+    // Only a native menu selection can request clipboard text. There is no
+    // clipboard read command exposed to documents or to the renderer.
+    #[cfg(windows)]
+    if id == "pasteAndMatchStyle" {
+        if let Ok(text) = clipboard_win::get_clipboard_string() {
+            let _ = app.emit_to(label.as_str(), "paste-plain", text);
+        }
+        return;
+    }
+    #[cfg(target_os = "linux")]
+    if id == "pasteAndMatchStyle" {
+        let app = app.clone();
+        gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).request_text(move |_, text| {
+            if let Some(value) = text {
+                let _ = app.emit_to(label.as_str(), "paste-plain", value);
+            }
+        });
+        return;
+    }
     if id == "quit" {
         for window in app
             .webview_windows()

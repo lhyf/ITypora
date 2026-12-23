@@ -2,13 +2,14 @@ name: Build
 
 on:
   push:
-    branches: [master, main, tauri-v1]
+    branches: [master, main]
     tags: ['v*']
   pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -20,7 +21,36 @@ env:
   ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
 
 jobs:
+  # When the tag points at a green master build, publish those exact tested
+  # binaries. Never consume artifacts from PRs, other branches or other SHAs.
+  verified:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.find.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - id: find
+        uses: actions/github-script@v7
+        with:
+          result-encoding: string
+          script: |
+            const repo = context.repo
+            const runs = await github.rest.actions.listWorkflowRuns({
+              ...repo, workflow_id: 'build.yml', head_sha: context.sha,
+              branch: 'master', event: 'push', status: 'success'
+            })
+            for (const run of runs.data.workflow_runs) {
+              if (run.head_sha !== context.sha || run.head_branch !== 'master' || run.conclusion !== 'success') continue
+              const {data} = await github.rest.actions.listWorkflowRunArtifacts({...repo, run_id: run.id})
+              const available = data.artifacts.filter(a => !a.expired).map(a => a.name)
+              if (['Windows','Linux','mac-x64','mac-arm64'].every(os => available.includes('ITypora-'+os))) return String(run.id)
+            }
+            return ''
   package:
+    needs: verified
+    if: ${{ !cancelled() && needs.verified.result != 'failure' && !needs.verified.outputs.run }}
     name: Native editor (${{ matrix.name }})
     strategy:
       fail-fast: false
@@ -45,6 +75,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: src-tauri -> target
+          cache-on-failure: true
           key: ${{ matrix.target }}
       - run: npm ci
       - name: Validate package and tag versions
@@ -60,6 +91,22 @@ jobs:
         run: cargo test --manifest-path src-tauri/Cargo.toml --locked
       - if: matrix.name != 'mac-arm64'
         run: cargo build --manifest-path src-tauri/Cargo.toml --locked --features integration
+      - if: matrix.name == 'Windows'
+        name: Ensure WebView2 Runtime is available on the Windows runner
+        shell: pwsh
+        run: |
+          $runtime = "${env:ProgramFiles(x86)}\Microsoft\EdgeWebView\Application"
+          if (!(Test-Path "$runtime\*\msedgewebview2.exe")) {
+            $setup = Join-Path $env:RUNNER_TEMP "MicrosoftEdgeWebview2Setup.exe"
+            Invoke-WebRequest "https://go.microsoft.com/fwlink/p/?LinkId=2124703" -OutFile $setup
+            $signature = Get-AuthenticodeSignature -LiteralPath $setup
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+              throw "Invalid WebView2 installer signature"
+            }
+            $proc = Start-Process -FilePath $setup -ArgumentList '/silent', '/install' -WindowStyle Hidden -Wait -PassThru
+            if ($proc.ExitCode) { throw "WebView2 setup failed with exit code $($proc.ExitCode)" }
+          }
+          Get-ChildItem -Path "$runtime\*\msedgewebview2.exe" | Select-Object Name,VersionInfo
       - if: matrix.name == 'Windows'
         name: WebView2 file and navigation tests
         timeout-minutes: 6
@@ -112,20 +159,27 @@ jobs:
 
   release:
     name: GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: package
+    if: ${{ !cancelled() && needs.verified.result == 'success' && (needs.verified.outputs.run || needs.package.result == 'success') }}
+    needs: [verified, package]
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.verified.outputs.run || github.run_id }}
+          pattern: ITypora-*
           path: artifacts
           merge-multiple: true
       - name: Release notes
         run: |
           version="${GITHUB_REF_NAME#v}"
+          for suffix in win-x64-setup.exe win-x64-portable.exe linux-amd64.deb linux-x86_64.AppImage mac-x64.dmg mac-x64.zip mac-arm64.dmg mac-arm64.zip; do
+            test -s "artifacts/ITypora-$version-$suffix"
+          done
           awk -v heading="## [$version]" 'index($0, "## ") == 1 { found = index($0, heading) == 1; next } found' CHANGELOG.md > notes.md
           [ -s notes.md ] || echo "See [CHANGELOG.md](CHANGELOG.md)." > notes.md
           cat .github/release-footer.md >> notes.md

@@ -46,7 +46,7 @@ function bridge():Desktop {
   const win = getCurrentWebviewWindow();
   let section:(name:string)=>void, preferences:(snapshot:SettingsSnapshot)=>void;
   let recent:string[] = [], themes:Snapshot['themes'] = [], view:View = {}, loaded=false, mac=false;
-  let lastMenu='', menuQueue=Promise.resolve(), checkingUpdates=false, zoom=0;
+  let lastMenu='', lastView='', menuQueue=Promise.resolve(), checkingUpdates=false, zoom=0;
   let shortcuts:Item[]=[];
   const registrations:Promise<unknown>[]=[];
   function subscribe<T>(event:string, callback:(data:T)=>void) {
@@ -153,6 +153,9 @@ function bridge():Desktop {
   }
 
   subscribe<string>('drop-error', report);
+  subscribe<string>('paste-plain',text=>{
+    document.execCommand('insertText',false,text);
+  });
   subscribe<{sender:string;snapshot:Snapshot;refresh:boolean}>('preferences-changed',data=>{
     if (data.sender!==win.label) void serialized(async()=>preferences(await hydrate(data.snapshot,data.refresh))).catch(report);
   });
@@ -191,7 +194,13 @@ function bridge():Desktop {
       pending={content,dirty};
       timer??=window.setTimeout(()=>void flush().catch(report),750);
     },
-    view:next=>{view=next;renderMenu();},
+    view:next=>{
+      const key=JSON.stringify(next);
+      if (key===lastView) return;
+      lastView=key;
+      view=next;
+      renderMenu();
+    },
     onAction:callback=>{
       async function dispatch(action:string) {
         if (action==='check-updates') {

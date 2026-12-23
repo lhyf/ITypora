@@ -1,4 +1,4 @@
-(async()=>{
+void (async()=>{
   const status=(message)=>window.__TAURI_INTERNALS__.invoke('rpc',{operation:'smoke',payload:message});
   const delay=()=>new Promise(resolve=>setTimeout(resolve,100));
   const wait=async callback=>{
@@ -19,6 +19,7 @@
       await wait(()=>document.documentElement.dataset.theme==='night');
       await window.desktop.exportTarget('pdf');
       await window.desktop.exportWrite('<!DOCTYPE html><html><head><title>Smoke</title></head><body><h1>Print test</h1></body></html>');
+      await window.__TAURI_INTERNALS__.invoke('rpc',{operation:'smoke-open',payload:null});
     }
     await status('ok');
   }catch(error){await status(String(error)+' '+error.stack);}
