@@ -1,7 +1,7 @@
 import Vditor from 'vditor';
 import DOMPurify from 'dompurify';
 import { decorateCodeBlocks, decorateFailedImages } from './code-editing';
-import { assetBase, localAsset } from './asset-url';
+import { assetBase, assetPath, localAsset } from './asset-url';
 
 const previewSelector = '.vditor-ir__preview, .vditor-wysiwyg__preview';
 const scripts = new Map<string, Promise<void>>();
@@ -617,6 +617,25 @@ export function renderCodeMenu(_code: HTMLElement, menu: HTMLElement) {
   button.addEventListener('mouseover', () => button.setAttribute('aria-label', '复制'));
 }
 
+function fragmentTarget(container: HTMLElement, name: string) {
+  if (!name) return;
+  // Lute keeps <a id="…"> as editable HTML source in both rich modes.
+  // Parse only HTML markers in an inert template. Never install user IDs
+  // in the editor DOM or match example tags inside fenced code.
+  const template = document.createElement('template');
+  for (const marker of container.querySelectorAll<HTMLElement>('#write [data-type="html-inline"], #write [data-type="html-block"]')) {
+    const code = marker.matches('code') ? marker : marker.querySelector(':scope > code, :scope > pre > code');
+    const source = code?.textContent?.replace(/^\u200b/, '') || '';
+    if (!/<a\s/i.test(source)) continue;
+    template.innerHTML = source;
+    for (const link of template.content.querySelectorAll('a[id], a[name]')) {
+      if (link.id === name || link.getAttribute('name') === name) return marker;
+    }
+  }
+  return [...container.querySelectorAll<HTMLElement>('#write :is(h1,h2,h3,h4,h5,h6)')]
+    .find(el => el.id === name || el.id.replace(/^(ir|wysiwyg)-/, '').replace(/_\d+$/, '') === name);
+}
+
 export function installDocumentNavigation(container: HTMLElement) {
   // A styled link definition switches to its source while the caret is in it.
   const editDefinitions = () => {
@@ -653,12 +672,11 @@ export function installDocumentNavigation(container: HTMLElement) {
       return;
     }
     const anchor = target?.closest('a, [data-type="a"]');
-    const href = anchor?.getAttribute('href') || anchor?.querySelector(':scope > .vditor-ir__marker--link')?.textContent || '';
+    const href = assetPath(anchor?.getAttribute('href') || anchor?.querySelector(':scope > .vditor-ir__marker--link')?.textContent || '');
     if (!href.startsWith('#')) return;
     let name: string;
     try { name = decodeURIComponent(href.slice(1)); } catch { return; }
-    const heading = [...container.querySelectorAll<HTMLElement>('#write h1, #write h2, #write h3, #write h4, #write h5, #write h6')]
-      .find(el => el.id === name || el.id.replace(/^(ir|wysiwyg)-/, '').replace(/_\d+$/, '') === name);
-    if (heading) { event.preventDefault(); event.stopImmediatePropagation(); heading.scrollIntoView({block:'start'}); }
+    const destination = fragmentTarget(container, name);
+    if (destination) { event.preventDefault(); event.stopImmediatePropagation(); destination.scrollIntoView({block:'start'}); }
   }, true);
 }

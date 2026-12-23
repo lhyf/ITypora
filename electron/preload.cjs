@@ -13,6 +13,7 @@ contextBridge.exposeInMainWorld('desktop', {
   onPreferencesSection: callback => ipcRenderer.on('preferences-section', (_event, value) => callback(value)),
   savePreferences: update => ipcRenderer.invoke('save-preferences', update),
   onPreferences: callback => ipcRenderer.on('preferences-changed', (_event, value) => callback(value)),
+  onRecent: callback => ipcRenderer.on('recent-changed', (_event, files) => callback(files)),
   open: (file) => ipcRenderer.invoke('open', file),
   // Resolve only native File objects; a renderer-created File has no disk path.
   openDropped: (file) => ipcRenderer.invoke('open-dropped', webUtils.getPathForFile(file)),

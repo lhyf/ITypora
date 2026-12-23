@@ -2,7 +2,7 @@ const { Menu } = require('electron');
 
 // Commands share one path with the status bar and editor, including dirty-file checks.
 function createMenu(action, themes, recent, view = {}) {
-  const command = (id, label, accelerator, extra = {}) => ({ id, label, accelerator, click: () => action(id), ...extra });
+  const command = (id, label, accelerator, extra = {}) => ({ id, label, accelerator, click: (_item, window) => action(id, window), ...extra });
   const separator = { type: 'separator' };
   const toggle = (id, label, accelerator, checked) => command(id, label, accelerator, { type: 'checkbox', checked: Boolean(checked) });
   const format = (id, label, accelerator, enabled = true) => command(`format:${id}`, label, accelerator, { enabled: enabled && view.editing !== false });

@@ -1,5 +1,6 @@
 import { _electron as electron, expect } from '@playwright/test';
 import { sourceEditor } from './source-editor.mjs';
+import { menuIn, openedWindow } from './editor-windows.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -8,7 +9,7 @@ const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'itypora-interface-'))
 const app = await electron.launch({ args: ['.'], env: { ...process.env, ITYPORA_TEST_USER_DATA: temporary } });
 const errors = [];
 try {
-  const page = await app.firstWindow();
+  let page = await app.firstWindow();
   page.on('pageerror', error => errors.push(error.message));
   const menu = id => app.evaluate(({ Menu, BrowserWindow }, command) => new Promise(resolve => {
     const window = BrowserWindow.getAllWindows().find(w => !w.isDestroyed() && !w.webContents.isDestroyed() && w.webContents.getURL().endsWith('/index.html'));
@@ -40,7 +41,11 @@ try {
     dialog.showMessageBox = async () => ({ response: 1 });
     dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
   }, path.resolve('tests/fixtures/参考文档.md'));
-  await menu('open');
+  const draft = page;
+  page = await openedWindow(app, '参考文档.md', () => menu('open'));
+  page.on('pageerror', error => errors.push(error.message));
+  await expect(draft.locator('#write strong')).toContainText('菜单加粗');
+  await menuIn(app, draft, 'close');
   await expect(page.locator('#write h1')).toContainText('写作与思考');
   await menu('outline');
   await expect(page.locator('#outline')).toBeVisible();

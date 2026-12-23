@@ -1,5 +1,6 @@
 import { _electron as electron, expect } from '@playwright/test';
 import { sourceEditor } from './source-editor.mjs';
+import { menuIn, openedWindow } from './editor-windows.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -115,7 +116,9 @@ try {
   await menu('source');
   await sourceEditor(page).fill('# 未保存草稿\n\n需要保护的内容');
   await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 2, checkboxChecked: false }); });
-  await menu('new');
+  const blank = await openedWindow(app, null, () => menu('new'));
+  await expect(blank.locator('#write')).toHaveText('');
+  await menuIn(app, blank, 'close');
   await sourceEditor(page).toHaveValue('# 未保存草稿\n\n需要保护的内容');
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
   await sourceEditor(page).toHaveValue('# 未保存草稿\n\n需要保护的内容');

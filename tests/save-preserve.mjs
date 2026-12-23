@@ -1,4 +1,5 @@
 import { _electron as electron, expect } from '@playwright/test';
+import { menuIn, openedWindow } from './editor-windows.mjs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -14,17 +15,16 @@ await fs.cp(path.join(path.dirname(fixture), 'markdown-test-assets'), path.join(
 const app = await electron.launch(process.argv[2] ? { executablePath: path.resolve(process.argv[2]), args: [`--user-data-dir=${path.join(temporary, 'profile')}`] } : { args: ['.'], env: { ...process.env, ITYPORA_TEST_USER_DATA: path.join(temporary, 'profile') } });
 const errors = [];
 try {
-  const page = await app.firstWindow();
+  let page = await app.firstWindow();
   page.on('pageerror', error => errors.push(error.message));
   await expect(page.locator('#write')).toBeVisible({ timeout: 30000 });
-  const menu = id => app.evaluate(({ Menu, BrowserWindow }, command) => new Promise(resolve => {
-    const window = BrowserWindow.getAllWindows()[0];
-    window.webContents.ipc.once('action-complete', () => resolve());
-    const item = Menu.getApplicationMenu().getMenuItemById(command); item.click(item, window);
-  }), id);
+  const menu = id => menuIn(app, page, id);
   const open = async file => {
     await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); dialog.showMessageBox = async () => ({ response: 1 }); }, file);
-    await menu('open');
+    if (file === crlfPath) {
+      page = await openedWindow(app, file, () => menu('open'));
+      page.on('pageerror', error => errors.push(error.message));
+    } else await menu('open');
     await expect(page.locator('#document-name')).toHaveText(path.basename(file));
     await page.waitForTimeout(1500);
   };

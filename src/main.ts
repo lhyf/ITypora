@@ -15,7 +15,7 @@ import { installDocumentScrollbar } from './document-scrollbar';
 import { DocumentFind } from './document-find';
 import { closeZoomViewer, installZoom, zoomViewerOpen } from './zoom-viewer';
 import { exportPage } from './export';
-import { assetBase } from './asset-url';
+import { assetBase, setAssetBase } from './asset-url';
 import type { Preferences, SettingsSnapshot } from './settings-types';
 
 type Theme = { id: string; name: string; css: string; warnings: string[] };
@@ -26,7 +26,8 @@ declare const __APP_VERSION__: string;
 declare global {
   interface Window {
     desktop?: {
-      initialize(): Promise<DocumentState & SettingsSnapshot & { platform: string; openError?: string }>;
+      initialize(): Promise<DocumentState & SettingsSnapshot & { platform: string; assetBase: string; openError?: string }>;
+      onRecent(callback: (files: string[]) => void): void;
       ready(): void;
       onOpenFile(callback: (file: string) => void): () => void;
       openPreferences(section: string): Promise<void>;
@@ -37,7 +38,7 @@ declare global {
       open(file?: string): Promise<DocumentState | null>;
       openDropped(file: File): Promise<DocumentState | null>;
       folder(): Promise<{ root: string; files: FileEntry[] } | null>;
-      newDocument(): Promise<DocumentState | null>;
+      newDocument(): Promise<void>;
       save(saveAs?: boolean): Promise<DocumentState | null>;
       exportTarget(kind: 'html' | 'pdf'): Promise<string | null>;
       exportWrite(html: string): Promise<string>;
@@ -698,8 +699,8 @@ async function action(name: string, file?: File | string) {
     else if (name === 'source') await changeMode(mode === 'source' ? preferences.mode === 'wysiwyg' ? 'wysiwyg' : 'ir' : 'source');
     else if (name.startsWith('recent:')) { const file = recent[Number(name.slice(7))]; if (file) { const next = await desktop?.open(file); if (next) await loadDocument(next); } }
     else if (name === 'new') {
-      const next = desktop ? await desktop.newDocument() : (!dirty() || confirm('放弃未保存的修改？')) ? { path: null, content: '', dirty: false, recent: [] } : null;
-      if (next) await loadDocument(next);
+      if (desktop) await desktop.newDocument();
+      else if (!dirty() || confirm('放弃未保存的修改？')) await loadDocument({ path: null, content: '', dirty: false, recent: [] });
     } else if (name === 'open') {
       if (!desktop) { $<HTMLInputElement>('#browser-open').click(); return; }
       const next = typeof file === 'string' ? await desktop.open(file) : file ? await desktop.openDropped(file) : await desktop.open();
@@ -754,6 +755,7 @@ $('#browser-open').addEventListener('change', () => void run(async () => {
 }));
 desktop?.onAction(action);
 desktop?.onOpenFile(file => { pendingOpenFiles.push(file); openNextRequestedFile(); });
+desktop?.onRecent(files => { recent = files; renderFiles(); });
 desktop?.onPreferences(next => { preferencesPage?.render(next); void applySettings(next); });
 desktop?.onPreferencesSection(showPreferences);
 // Capture native file drops before Vditor or CodeMirror treat them as pasted text.
@@ -794,6 +796,7 @@ async function start() {
   let openError: string | undefined;
   if (desktop) {
     let initial = await desktop.initialize(); recent = initial.recent;
+    setAssetBase(initial.assetBase);
     openError = initial.openError;
     if (!initial.initialized) {
       const migrated = await desktop.savePreferences({ ...preferences, theme: localStorage.getItem('itypora-theme') || 'paper', showStatus: localStorage.getItem('itypora-status') !== 'hidden' });

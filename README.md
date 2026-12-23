@@ -53,8 +53,9 @@ ITypora 基于 Electron 与 Vditor 独立实现，使用自己的界面和素材
 
 **文件与界面**
 
-- 可在系统中设置为默认 Markdown 编辑器；完全退出后双击文档会直接打开，应用已运行时则使用现有窗口打开并激活，有未保存修改时会先提示。
-- 将本地 Markdown / 文本文件（`.md`、`.markdown`、`.mdown`、`.txt`）拖入打开的窗口即可打开，三种编辑模式均支持；当前文档有未保存修改时会先提示保存、放弃或取消。一次打开一个文件。
+- 即时渲染和所见即所得模式下，按住 Ctrl（macOS 上为 Cmd）点击文内链接，可以跳到标题、`<a id="…">` 或 `<a name="…">` 指定的位置。
+- 每份文档有独立窗口和恢复草稿。双击文档、从菜单或侧栏打开另一份文件时，原窗口保留未保存的修改。空白且未编辑的窗口可以直接打开文件。再次双击已打开的文件会激活它所在的窗口。
+- 三种编辑模式都支持拖入本地文件（`.md`、`.markdown`、`.mdown`、`.txt`），每次拖入一个文件。
 - 打开文件夹，列表或目录分组浏览其中的 Markdown 文件；最近文档、文档大纲、文内查找、字数统计。
 - 专注模式、打字机模式；侧栏可拖动调宽，宽度重启后保留。
 - 七组原生菜单：文件、编辑、段落、格式、视图、主题、帮助。
@@ -142,6 +143,9 @@ npm run desktop     # 构建并启动桌面版
 ```sh
 npm test                 # 单元测试
 npm run test:desktop     # 以下为真实 Electron 窗口的集成测试
+npm run test:open-file
+npm run test:drop
+npm run test:navigation
 npm run test:interface
 npm run test:preferences
 npm run test:formatting

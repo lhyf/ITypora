@@ -52,8 +52,9 @@ The installers are not code-signed yet, so the system may block the first launch
 
 **Files and interface**
 
-- Set ITypora as the system's default Markdown editor. Double-clicking a document opens it after a full exit or reuses and activates the existing window, prompting for unsaved changes first.
-- Drop a local Markdown / text file (`.md`, `.markdown`, `.mdown`, `.txt`) into the window to open it in any editing mode. Unsaved changes prompt you to save, discard or cancel. Open one file at a time.
+- In live preview and WYSIWYG, Ctrl-click (Cmd-click on macOS) an internal link to jump to a heading or an HTML anchor with an `id` or `name`.
+- Each document has its own window and recovery draft. Opening another file from the desktop, menu or sidebar keeps your edits in the original window. An empty, unedited window can be reused. Double-clicking an open file brings its window to the front.
+- Drag and drop one local file (`.md`, `.markdown`, `.mdown`, `.txt`) at a time in any editing mode.
 - Open a folder and browse its Markdown files as a list or grouped by directory; recent files, outline, find, word count.
 - Focus and typewriter modes; a resizable sidebar that remembers its width.
 - Native menus and an in-window preferences page (General, Appearance, Editor, Markdown) with search.
