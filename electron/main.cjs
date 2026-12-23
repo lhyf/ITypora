@@ -27,9 +27,14 @@ const dataFile = (name) => path.join(app.getPath('userData'), name);
 const emptyState = () => ({ path: null, content: '', diskContent: '', dirty: false });
 const isBlank = doc => !doc.state.path && !doc.state.dirty && !doc.state.content;
 const fileKey = file => process.platform === 'win32' ? path.normalize(file).toLowerCase() : path.normalize(file);
-function editorForFile(file) {
-  const key = fileKey(file);
-  return [...editors.values()].find(doc => doc.state.path && fileKey(doc.state.path) === key);
+// Compare real paths (e.g. /var and /private/var on macOS), but keep the
+// selected path for saving, displaying the filename and resolving images.
+async function documentKey(file) {
+  return fileKey(await fs.realpath(file).catch(() => file));
+}
+function editorForFile(file, key) {
+  return [...editors.values()].find(doc => doc.state.path &&
+    (doc.key === key || fileKey(doc.state.path) === fileKey(file)));
 }
 function focusEditor(doc) {
   if (!doc || doc.window.isDestroyed()) return;
@@ -37,17 +42,18 @@ function focusEditor(doc) {
   if (window.isMinimized()) window.restore();
   window.show(); window.focus();
 }
-function requestOpenFile(file) {
+async function requestOpenFile(file) {
   if (!documentPath(file)) return;
   if (startupFiles) { startupFiles.push(file); return; }
-  const existing = editorForFile(file);
+  const key = await documentKey(file);
+  const existing = editorForFile(file, key);
   if (existing) return focusEditor(existing);
   if (active?.ready && isBlank(active)) {
     // Let the renderer flush any keystrokes still in Vditor's input debounce.
     active.allowedFiles.add(file);
     active.window.webContents.send('open-file', file);
     focusEditor(active);
-  } else createEditor({ file });
+  } else createEditor({ file, key });
 }
 app.on('second-instance', (_event, argv, cwd, additionalData) => {
   const file = additionalData?.file || commandLineFile(argv, app.isPackaged, cwd);
@@ -150,7 +156,7 @@ async function saveDocument(doc, saveAs = false) {
     if (result.canceled || !result.filePath) return null;
     target = result.filePath;
   }
-  const other = editorForFile(target);
+  const other = editorForFile(target, await documentKey(target));
   if (other && other !== doc) throw new Error('该文件已在另一个窗口打开，请选择其他保存位置。');
   const content = state.content;
   if (target === state.path) {
@@ -169,6 +175,7 @@ async function saveDocument(doc, saveAs = false) {
   }
   await atomicWrite(target, content);
   state.path = target;
+  doc.key = await documentKey(target);
   state.diskContent = content;
   state.dirty = state.content !== content;
   await remember(target);
@@ -187,20 +194,22 @@ async function canReplace(doc) {
   return true;
 }
 async function openDocument(doc, file, reload = false) {
-  const existing = editorForFile(file);
+  const key = await documentKey(file);
+  const existing = editorForFile(file, key);
   if (existing && !(reload && existing === doc)) { focusEditor(existing); return null; }
   if (existing && !await canReplace(doc)) return null;
   const content = await readDocument(file);
   // A second request can finish reading the same file while this one waits.
-  const other = editorForFile(file);
+  const other = editorForFile(file, key);
   if (other && other !== doc) { focusEditor(other); return null; }
   const state = { path: file, content, diskContent: content, dirty: false };
   if (!existing && !isBlank(doc)) {
-    createEditor({ state });
+    createEditor({ state, key });
     await remember(file);
     return null;
   }
   doc.state = state;
+  doc.key = key;
   await remember(file);
   await checkpoint(doc);
   return snapshot(doc);
@@ -308,7 +317,7 @@ function editorBounds() {
   return { width, height, x: offset(bounds.x, area.x, area.x + area.width - width), y: offset(bounds.y, area.y, area.y + area.height - height) };
 }
 
-function createEditor({ file, state = emptyState(), draftName } = {}) {
+function createEditor({ file, state = emptyState(), draftName, key } = {}) {
   // Keep recovery.json compatible with existing profiles. Other windows each
   // own a distinct file, even when several documents are still untitled.
   const primary = ![...editors.values()].some(doc => doc.draftName === 'recovery.json');
@@ -325,7 +334,7 @@ function createEditor({ file, state = emptyState(), draftName } = {}) {
   window.webContents.session.setPermissionCheckHandler(() => false);
   const contents = window.webContents;
   const doc = {
-    window, state, view: {}, allowedFiles: new Set(), operation: Promise.resolve(),
+    window, state, key, view: {}, allowedFiles: new Set(), operation: Promise.resolve(),
     draftName: draftName || (primary ? 'recovery.json' : `recovery-${crypto.randomUUID()}.json`),
     lastDraft: draftName ? JSON.stringify(state) : '', draftQueue: Promise.resolve(),
     assetBase: `itypora-asset://${crypto.randomUUID()}/?/`
@@ -360,7 +369,7 @@ async function restoreDrafts() {
       message: '发现上次未保存的文档', detail: file || recovery.content.slice(0, 120),
       buttons: ['恢复草稿', '丢弃草稿'], defaultId: 0, cancelId: 0
     });
-    if (response === 0) createEditor({ state: { ...recovery, path: file }, draftName: name });
+    if (response === 0) createEditor({ state: { ...recovery, path: file }, draftName: name, key: file && await documentKey(file) });
     else await fs.rm(dataFile(name), { force: true });
   }
 }
@@ -468,7 +477,7 @@ app.whenReady().then(async () => {
   await restoreDrafts();
   const files = startupFiles;
   startupFiles = null;
-  for (const file of files) requestOpenFile(file);
+  for (const file of files) await requestOpenFile(file);
   if (!editors.size) createEditor();
   setInterval(() => { for (const doc of editors.values()) checkpoint(doc); }, 1000).unref();
 });

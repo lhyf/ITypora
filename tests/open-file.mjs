@@ -9,7 +9,11 @@ import { sourceEditor } from './source-editor.mjs';
 
 const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'itypora-open-file-'));
 const profile = path.join(temporary, 'profile');
-const file = path.join(temporary, '中文 冷启动 #% 文档.md');
+const folder = path.join(temporary, 'docs');
+const alias = path.join(temporary, 'alias');
+await fs.mkdir(folder);
+await fs.symlink(folder, alias, process.platform === 'win32' ? 'junction' : 'dir');
+const file = path.join(folder, '中文 冷启动 #% 文档.md');
 const second = path.join(temporary, 'sub', '运行中再次打开.markdown');
 const third = path.join(temporary, '排队打开.mdown');
 const original = '# 默认编辑器冷启动\r\n\r\n正文与 **粗体**。\r\n\r\n![本地图片](pixel.png)\r\n';
@@ -18,7 +22,7 @@ await fs.mkdir(path.dirname(second));
 await fs.copyFile('examples/markdown-test-assets/sample.png', path.join(path.dirname(second), 'pixel.png'));
 await fs.writeFile(second, '# 第二个文档\n\n运行中打开\n\n![本地图片](pixel.png)\n');
 await fs.writeFile(third, '# 排队文档\n');
-await fs.writeFile(path.join(temporary, 'pixel.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aElQAAAAASUVORK5CYII=', 'base64'));
+await fs.writeFile(path.join(folder, 'pixel.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aElQAAAAASUVORK5CYII=', 'base64'));
 await fs.mkdir('test-results', { recursive: true });
 const executablePath = process.argv[2] && path.resolve(process.argv[2]);
 const project = path.resolve('.');
@@ -44,7 +48,7 @@ const openAgain = target => new Promise((resolve, reject) => {
   child.once('close', (code, signal) => { clearTimeout(timer); code === 0 ? resolve() : reject(new Error(`Second instance exited with ${signal || code}\n${diagnostics}`)); });
 });
 try {
-  let page = await launch(path.basename(file));
+  let page = await launch(path.relative(temporary, file));
   await expect(page.locator('#document-name')).toHaveText(path.basename(file));
   await expect(page.locator('#write h1')).toContainText('默认编辑器冷启动');
   await expect.poll(() => page.locator('#write img').evaluate(image => image.naturalWidth)).toBe(1);
@@ -69,7 +73,9 @@ try {
 
   await menuIn(app, other, 'source');
   await sourceEditor(other).fill('# 未保存内容');
-  await openAgain(file);
+  // macOS can report the same file via /var and /private/var. Exercise a
+  // directory alias explicitly on every platform.
+  await openAgain(path.join(alias, path.basename(file)));
   const firstId = await windowId(app, page);
   await expect.poll(() => app.evaluate(({ BrowserWindow }, id) => BrowserWindow.fromId(id).isMinimized(), firstId)).toBe(false);
   await expect(page.locator('#write h1')).toContainText('默认编辑器冷启动');
