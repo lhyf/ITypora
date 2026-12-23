@@ -164,6 +164,9 @@ function bridge():Desktop {
       await Promise.all(registrations);
       const initial=await call<Awaited<ReturnType<Desktop['initialize']>> & Snapshot>('initialize');
       mac=initial.platform==='darwin';
+      if (initial.platform==='win32' && window.desktop) {
+        window.desktop.copyCode=text=>call<void>('copy-code',text);
+      }
       recent=initial.recent;
       return serialized(()=>hydrate(initial));
     },

@@ -164,6 +164,12 @@ fn perform(w: Window, operation: &str, payload: Value) -> Result<Value> {
         eprintln!("{} {operation}", w.label());
     }
     match operation {
+        #[cfg(windows)]
+        "copy-code" => {
+            let code = payload.as_str().ok_or("无效的代码文本")?;
+            clipboard_win::set_clipboard_string(code).map_err(err)?;
+            Ok(Value::Null)
+        }
         #[cfg(feature = "integration")]
         "smoke-log" if std::env::var_os("ITYPORA_SMOKE").is_some() => {
             eprintln!("WebView: {payload}");

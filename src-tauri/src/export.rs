@@ -65,12 +65,14 @@ pub fn write(w: &Window, state: &Desktop, html: &str) -> Result<Value> {
 
 struct PrintJob {
     html: Option<String>,
-    ready: mpsc::Sender<()>,
+    ready: mpsc::Sender<usize>,
 }
 #[derive(Default)]
 pub struct PrintJobs(Mutex<HashMap<String, PrintJob>>);
 #[tauri::command]
 pub fn print_data(window: Window, jobs: tauri::State<PrintJobs>) -> Result<String> {
+    #[cfg(feature = "integration")]
+    eprintln!("Print view loaded");
     jobs.0
         .lock()
         .unwrap()
@@ -79,14 +81,16 @@ pub fn print_data(window: Window, jobs: tauri::State<PrintJobs>) -> Result<Strin
         .ok_or_else(|| "打印任务不存在".into())
 }
 #[tauri::command]
-pub fn print_ready(window: Window, jobs: tauri::State<PrintJobs>) -> Result<()> {
+pub fn print_ready(window: Window, jobs: tauri::State<PrintJobs>, pages: usize) -> Result<()> {
+    #[cfg(feature = "integration")]
+    eprintln!("Print view ready ({pages} pages)");
     jobs.0
         .lock()
         .unwrap()
         .get(window.label())
         .ok_or("打印任务不存在")?
         .ready
-        .send(())
+        .send(pages)
         .map_err(err)
 }
 
@@ -101,10 +105,15 @@ fn pdf(w: &Window, html: String, path: &Path) -> Result<()> {
             ready: tx,
         },
     );
+    let (width, height) = if cfg!(target_os = "macos") {
+        (595., 842.)
+    } else {
+        (1000., 1400.)
+    };
     let printer =
         WebviewWindowBuilder::new(w.app_handle(), &label, WebviewUrl::App("print.html".into()))
             .visible(false)
-            .inner_size(1000., 1400.)
+            .inner_size(width, height)
             .on_navigation(|url| {
                 url.path() == "/print.html"
                     && matches!(url.host_str(), Some("localhost" | "tauri.localhost"))
@@ -115,10 +124,10 @@ fn pdf(w: &Window, html: String, path: &Path) -> Result<()> {
         let printed = rx
             .recv_timeout(Duration::from_secs(60))
             .map_err(err)
-            .and_then(|_| {
+            .and_then(|pages| {
                 let dir = tempfile::tempdir().map_err(err)?;
                 let target = dir.path().join("document.pdf");
-                print_to_file(&printer, &target)?;
+                print_to_file(&printer, &target, pages)?;
                 let bytes = std::fs::read(target).map_err(err)?;
                 if !bytes.starts_with(b"%PDF-") {
                     return Err("未能生成有效的 PDF".into());
@@ -133,7 +142,7 @@ fn pdf(w: &Window, html: String, path: &Path) -> Result<()> {
 }
 
 #[cfg(windows)]
-fn print_to_file(printer: &Window, target: &Path) -> Result<()> {
+fn print_to_file(printer: &Window, target: &Path, _pages: usize) -> Result<()> {
     use base64::{engine::general_purpose::STANDARD, Engine};
     use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
     use windows::core::HSTRING;
@@ -178,7 +187,7 @@ fn print_to_file(printer: &Window, target: &Path) -> Result<()> {
 }
 
 #[cfg(target_os = "linux")]
-fn print_to_file(printer: &Window, target: &Path) -> Result<()> {
+fn print_to_file(printer: &Window, target: &Path, _pages: usize) -> Result<()> {
     use webkit2gtk::{PrintOperation, PrintOperationExt};
     let (tx, rx) = mpsc::channel();
     let uri = url::Url::from_file_path(target).map_err(|_| "导出路径无效")?;
@@ -204,32 +213,47 @@ fn print_to_file(printer: &Window, target: &Path) -> Result<()> {
 }
 
 #[cfg(target_os = "macos")]
-fn print_to_file(printer: &Window, target: &Path) -> Result<()> {
-    use objc2::runtime::ProtocolObject;
-    use objc2_app_kit::{NSPrintInfo, NSPrintJobSavingURL, NSPrintSaveJob};
-    use objc2_foundation::{NSSize, NSString, NSURL};
-    use objc2_web_kit::WKWebView;
-    let (tx, rx) = mpsc::channel();
-    let output = target.to_string_lossy().into_owned();
-    // Tauri owns the WKWebView and runs this closure on its AppKit thread.
-    printer
-        .with_webview(move |view| unsafe {
-            let webview = &*view.inner().cast::<WKWebView>();
-            let info = NSPrintInfo::new();
-            info.setPaperSize(NSSize::new(595.28, 841.89));
-            info.setJobDisposition(NSPrintSaveJob);
-            let url = NSURL::fileURLWithPath(&NSString::from_str(&output));
-            info.dictionary()
-                .setObject_forKey(&url, ProtocolObject::from_ref(NSPrintJobSavingURL));
-            let operation = webview.printOperationWithPrintInfo(&info);
-            operation.setShowsPrintPanel(false);
-            operation.setShowsProgressPanel(false);
-            let _ = tx.send(operation.runOperation());
-        })
-        .map_err(err)?;
-    if rx.recv_timeout(Duration::from_secs(120)).map_err(err)? {
-        Ok(())
-    } else {
-        Err("打印 PDF 失败".into())
+fn print_to_file(printer: &Window, target: &Path, pages: usize) -> Result<()> {
+    use block2::RcBlock;
+    use objc2::{AllocAnyThread, MainThreadMarker};
+    use objc2_foundation::{NSData, NSError, NSPoint, NSRect, NSSize};
+    use objc2_pdf_kit::PDFDocument;
+    use objc2_web_kit::{WKPDFConfiguration, WKWebView};
+
+    // Capture on the WKWebView's main thread. Only byte buffers cross to
+    // the PDFKit worker. No printer, modal panel or nested event loop is needed.
+    let document = unsafe { PDFDocument::new() };
+    for page in 0..pages {
+        let (tx, rx) = mpsc::channel();
+        printer
+            .with_webview(move |view| unsafe {
+                let webview = &*view.inner().cast::<WKWebView>();
+                let config = WKPDFConfiguration::new(
+                    MainThreadMarker::new().expect("WKWebView requires the main thread"),
+                );
+                config.setRect(NSRect::new(
+                    NSPoint::new(page as f64 * 595., 0.),
+                    NSSize::new(595., 842.),
+                ));
+                let callback = RcBlock::new(move |data: *mut NSData, _error: *mut NSError| {
+                    let bytes = data.as_ref().map(|d| d.to_vec());
+                    let _ = tx.send(bytes);
+                });
+                webview.createPDFWithConfiguration_completionHandler(Some(&config), &callback);
+            })
+            .map_err(err)?;
+        let bytes = rx
+            .recv_timeout(Duration::from_secs(60))
+            .map_err(err)?
+            .ok_or("无法生成 PDF 页面")?;
+        let data = NSData::with_bytes(&bytes);
+        unsafe {
+            let pdf = PDFDocument::initWithData(PDFDocument::alloc(), &data)
+                .ok_or("无法读取 PDF 页面")?;
+            let sheet = pdf.pageAtIndex(0).ok_or("PDF 页面为空")?;
+            document.insertPage_atIndex(&sheet, page);
+        }
     }
+    let bytes = unsafe { document.dataRepresentation() }.ok_or("无法写入 PDF")?;
+    std::fs::write(target, bytes.to_vec()).map_err(err)
 }

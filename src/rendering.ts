@@ -605,13 +605,42 @@ export function renderCodeMenu(_code: HTMLElement, menu: HTMLElement) {
     const selection = window.getSelection();
     const range = selection?.rangeCount ? selection.getRangeAt(0).cloneRange() : null;
     const focus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    const textarea = menu.querySelector('textarea')!;
-    textarea.select();
-    const copied = document.execCommand('copy');
-    focus?.focus({preventScroll:true});
-    if (range && selection) { selection.removeAllRanges(); selection.addRange(range); }
+    // Copy the editable source, never the overlay or the current Markdown
+    // selection. Keep the temporary selection out of Vditor's copy handler.
+    const source = menu.closest('.itypora-code-editor')?.querySelector(':scope > code:not(.itypora-code-overlay)');
+    const text = source?.textContent?.replace(/\n$/, '') ?? menu.querySelector('textarea')!.value;
+    if (window.desktop?.copyCode) {
+      void window.desktop.copyCode(text).then(
+        () => button.setAttribute('aria-label', '已复制'),
+        () => button.setAttribute('aria-label', '复制失败，请选择代码后复制')
+      );
+      return;
+    }
+    const buffer = document.createElement('textarea');
+    buffer.value = text;
+    buffer.readOnly = true;
+    buffer.style.cssText = 'position:fixed;left:-10000px;top:0;opacity:0';
+    document.body.append(buffer);
+    const plainText = (e: ClipboardEvent) => {
+      if (!e.clipboardData) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      e.clipboardData.setData('text/plain', text);
+    };
+    let copied = false;
+    window.addEventListener('copy', plainText, true);
+    try {
+      buffer.select();
+      copied = document.execCommand('copy');
+    } finally {
+      window.removeEventListener('copy', plainText, true);
+      buffer.remove();
+      focus?.focus({preventScroll:true});
+      if (range && selection) { selection.removeAllRanges(); selection.addRange(range); }
+    }
     button.setAttribute('aria-label', copied ? '已复制' : '复制失败，请选择代码后复制');
   };
+  button.addEventListener('mousedown', e => e.preventDefault());
   button.addEventListener('click', copy);
   button.addEventListener('keydown', event => { if (event.key === 'Enter' || event.key === ' ') void copy(event); });
   button.addEventListener('mouseover', () => button.setAttribute('aria-label', '复制'));

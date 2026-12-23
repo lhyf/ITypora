@@ -120,6 +120,20 @@ try{
     await expect(sample.locator('#write mjx-container')).toHaveCount(10,{timeout:30000});
     await expect.poll(()=>sample.locator('#write img').evaluateAll(images=>images.filter(img=>img.naturalWidth>0).length)).toBe(3);
     console.log('PASS Markdown compatibility sample with 8 diagrams, 10 formulas and 3 local images');
+    const code=sample.locator('#write .md-fences').filter({hasText:'function greet'}).first();
+    await code.hover();
+    await code.locator('.vditor-copy [role="button"]').click();
+    await expect(code.locator('.vditor-copy [role="button"]')).toHaveAttribute('aria-label','已复制');
+    await sample.evaluate(()=>{
+      const paste=document.createElement('textarea');
+      paste.id='verify-copy';
+      document.body.append(paste);
+      paste.focus();
+    });
+    await sample.keyboard.press('Control+v');
+    await expect.poll(()=>sample.locator('#verify-copy').evaluate(el=>el.value.includes('function greet'))).toBe(true);
+    await sample.locator('#verify-copy').evaluate(el=>el.remove());
+    console.log('PASS copy code as plain text');
     for(const kind of ['html','pdf']){
       const target=path.join(profile,'export.'+kind);
       await sample.evaluate(kind=>{

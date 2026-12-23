@@ -198,7 +198,7 @@ mod tests {
         assert!(doc.conflict(&file).unwrap());
         assert_eq!(
             argument(
-                &url::Url::from_file_path(&file).unwrap().to_string(),
+                url::Url::from_file_path(&file).unwrap().as_ref(),
                 root.path()
             ),
             Some(file)

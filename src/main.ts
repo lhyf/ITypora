@@ -30,6 +30,7 @@ declare global {
       initialize(): Promise<DocumentState & SettingsSnapshot & { platform: string; assetBase: string; openError?: string }>;
       onRecent(callback: (files: string[]) => void): void;
       ready(): void;
+      copyCode?(text:string):Promise<void>;
       onOpenFile(callback: (file: string) => void): () => void;
       openPreferences(section: string): Promise<void>;
       preferencesCommand(name: string, value?: unknown): Promise<any>;
