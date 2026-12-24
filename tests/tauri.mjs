@@ -55,6 +55,55 @@ try{
   await expect(page.locator('#write')).toBeVisible({timeout:30000});
   await expect(page.locator('#document-name')).toHaveText(path.basename(initial),{timeout:30000});
   console.log('PASS startup',Date.now()-start,'ms, pid',app.pid);
+  if (!provided) {
+    // Switch in the same JS task as an edit, before either the mutation observer
+    // or Vditor's delayed input callback can run. The very first edit matters.
+    const probe=path.join(dir,'instant.md');
+    const text='# Test\r\n\r\nFirst line\r\n\r\n[unchanged](<a b.md>)\r\n';
+    await fs.writeFile(probe,text);
+    await once(launch(probe),'exit');
+    const quick=await waitFor(()=>pages().find(p=>p!==page));
+    await expect(quick.locator('#write p').first()).toBeVisible({timeout:30000});
+    await expect(quick.locator('#protyleMathJaxScript')).toHaveCount(0);
+    await quick.evaluate(()=>{
+      const writing=document.querySelector('#write');
+      const node=writing.querySelector('p').firstChild;
+      writing.focus();
+      getSelection().collapse(node,node.textContent.length);
+      if(!document.execCommand('insertText',false,'!')) throw new Error('insert failed');
+      document.querySelector('footer [data-action="source"]').click();
+    });
+    await expect(quick.locator('.CodeMirror')).toBeVisible();
+    expect(await quick.locator('.CodeMirror').evaluate(el=>el.CodeMirror.getValue())).toBe(text.replaceAll('\r','').replace('line','line!'));
+    await quick.keyboard.press('Control+s');
+    await expect(quick.locator('#dirty-dot')).toBeHidden();
+    expect(await fs.readFile(probe,'utf8')).toBe(text.replace('line','line!'));
+    // Add the first formula after startup. Export immediately without scrolling
+    // to any of the diagrams, while the background renderer is still queued.
+    await quick.keyboard.press('Control+End');
+    await quick.keyboard.insertText('\n$x^2$\n\n'+'paragraph\n\n'.repeat(100)+'~~~mermaid\ngraph TD\nA-->B\n~~~\n\n~~~mermaid\ngraph TD\nC-->D\n~~~\n');
+    await quick.keyboard.press('Control+Home');
+    await quick.keyboard.press('Control+Slash');
+    await expect(quick.locator('#write')).toBeVisible();
+    await quick.evaluate(()=>{
+      const button=document.createElement('button');
+      button.dataset.action='export-html';
+      document.body.append(button);
+      button.click();
+      button.remove();
+    });
+    const htmlPath=path.join(profile,'export.html');
+    await expect(quick.locator('#toast')).toHaveText('已导出到 '+htmlPath,{timeout:60000});
+    const html=await fs.readFile(htmlPath,'utf8');
+    expect(html.match(/<svg\b[^>]*aria-roledescription=/g)).toHaveLength(2);
+    expect(html).toContain('<mjx-container');
+    await quick.keyboard.press('Control+s');
+    await expect(quick.locator('#dirty-dot')).toBeHidden();
+    await quick.keyboard.press('Control+w');
+    await waitFor(()=>quick.isClosed());
+    await page.bringToFront();
+    console.log('PASS immediate edit and source switch, CRLF preservation, lazy math, offscreen diagram export');
+  }
   if (!provided) await expect.poll(()=>page.locator('#write img').first().evaluate(img=>img.naturalWidth)).toBeGreaterThan(0);
   for(const mode of ['ir','wysiwyg']){
     if(mode==='wysiwyg') await page.evaluate(()=>window.desktop.preferencesCommand('save',{mode:'wysiwyg'}));

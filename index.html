@@ -7,6 +7,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline' data:; img-src 'self' data: blob: itypora-asset: http://itypora-asset.localhost; font-src 'self' data: itypora-asset:; connect-src 'self' ipc: http://ipc.localhost; media-src 'self' itypora-asset:; object-src 'none'; base-uri 'none'; frame-src 'none'" />
     <title>ITypora</title>
+    <!-- Fetch the parser while the desktop host initializes each window. -->
+    <link rel="preload" as="script" href="/vendor/vditor/dist/js/lute/lute.min.js" />
   </head>
   <body>
     <div id="app"></div>

@@ -1,3 +1,5 @@
+import Vditor from 'vditor';
+
 // Typora 1.13 renders TeX with MathJax 4.1 (SVG output, New Computer Modern font).
 // Load the same local components with Typora's settings. Vditor's own MathJax
 // loader injects inline JS, so it is skipped by reusing its script id.
@@ -36,7 +38,35 @@ const macros: Record<string, string | [string, number]> = {
 
 let loading: Promise<void> | undefined;
 
-export function loadMathJax(): Promise<void> {
+// Vditor asks the adapter about newly inserted formulas as well as the initial
+// document. Hand the panels back to its renderer when the local engine is ready.
+const adapter = Vditor.adapterRender.mathRenderAdapter;
+const getElements = adapter.getElements;
+const waiting = new Set<HTMLElement | Document>();
+let engine: Promise<'MathJax' | 'KaTeX'> | undefined;
+let rendering = false;
+adapter.getElements = root => {
+  const elements = getElements(root);
+  if (!elements.length || rendering) return elements;
+  if (!waiting.has(root)) {
+    waiting.add(root);
+    engine ??= loadMathJax().then(() => 'MathJax' as const, () => 'KaTeX' as const);
+    void engine.then(name => {
+      waiting.delete(root);
+      if (!root.isConnected) return;
+      rendering = true;
+      try {
+        Vditor.mathRender(root, {
+          cdn: new URL('./vendor/vditor', document.baseURI).href.replace(/\/$/, ''),
+          math: { engine: name, inlineDigit: true }
+        });
+      } finally { rendering = false; }
+    });
+  }
+  return document.createDocumentFragment().querySelectorAll('.language-math');
+};
+
+function loadMathJax(): Promise<void> {
   if (loading) return loading;
   const base = new URL('./vendor/mathjax', document.baseURI).href;
   window.MathJax = {

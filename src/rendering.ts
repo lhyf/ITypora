@@ -383,13 +383,73 @@ const diagramState = new WeakMap<Element, string>();
 // Rendered diagrams by source, configuration and width, so re-rendering the
 // document (after editing in source mode) does not lay every diagram out again.
 const diagramCache = new Map<string, string>();
-let diagramQueue = Promise.resolve();
-// Resolves once no diagram is waiting to be rendered.
-export async function diagramsSettled() {
-  for (let queue = diagramQueue; ; queue = diagramQueue) {
-    await queue;
-    if (queue === diagramQueue) return;
+// Mermaid measures many labels synchronously. Keep just one render in flight,
+// re-evaluating priority between jobs so scrolling can overtake background work.
+const pending = new Map<HTMLElement, () => Promise<void>>();
+const inserted = new Set<HTMLElement>();
+const nearby = new Set<HTMLElement>();
+const visibility = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    const el = entry.target as HTMLElement;
+    if (entry.isIntersecting && pending.has(el)) nearby.add(el);
+    else nearby.delete(el);
   }
+  if (nearby.size) scheduleDiagram(true);
+}, { rootMargin: '600px 0px' });
+let running: Promise<void> | undefined;
+let timer: number | undefined;
+let draining = 0;
+let paused = false;
+
+export function pauseDiagrams(value: boolean) {
+  paused = value;
+  clearTimeout(timer);
+  timer = undefined;
+  if (!paused) scheduleDiagram();
+}
+
+function scheduleDiagram(urgent = false) {
+  if (running || !pending.size || draining || paused) return;
+  if (timer !== undefined && !urgent) return;
+  clearTimeout(timer);
+  // Give the initial layout and user input priority over distant diagrams.
+  timer = window.setTimeout(runDiagram, nearby.size ? 0 : 320);
+}
+function runDiagram() {
+  clearTimeout(timer);
+  timer = undefined;
+  const element = nearby.values().next().value ?? pending.keys().next().value;
+  if (!element) return;
+  const job = pending.get(element)!;
+  pending.delete(element);
+  nearby.delete(element);
+  visibility.unobserve(element);
+  running = job().finally(() => {
+    running = undefined;
+    scheduleDiagram();
+  });
+}
+// HTML and PDF exports must also include diagrams that were never scrolled into view.
+export async function diagramsSettled() {
+  registerDiagrams();
+  draining++;
+  try {
+    while (running || pending.size) {
+      if (!running) runDiagram();
+      await running;
+    }
+  } finally {
+    draining--;
+    scheduleDiagram();
+  }
+}
+export function discardPendingDiagrams() {
+  clearTimeout(timer);
+  timer = undefined;
+  visibility.disconnect();
+  inserted.clear();
+  pending.clear();
+  nearby.clear();
 }
 function showDiagram(element: HTMLElement, svg: string) {
   element.innerHTML = svg;
@@ -415,19 +475,30 @@ function diagramConfig() {
     gantt: { useMaxWidth: true, leftPadding: Number(value('--mermaid-gantt-left-padding')) || 75, rightPadding: 20 }
   };
 }
-function renderDiagram(element: HTMLElement) {
+function renderDiagram(element: HTMLElement, config: ReturnType<typeof diagramConfig>) {
   const block = element.closest('[data-type="code-block"]');
   const source = block?.querySelector('pre > code.language-mermaid')?.textContent || element.textContent || '';
-  const config = diagramConfig();
   const key = JSON.stringify([source, config]);
   if (diagramState.get(element) === key) return;
   diagramState.set(element, key);
-  const cached = diagramCache.get(key + element.clientWidth);
-  if (cached) { showDiagram(element, cached); return; }
-  diagramQueue = diagramQueue.then(async () => {
-    // Let the page paint between diagrams instead of laying them all out in one task.
-    await new Promise(resolve => setTimeout(resolve));
+  // Reading clientWidth while Vditor is still inserting blocks forces layout.
+  // Defer it until the panel is actually needed.
+  pending.set(element, async () => {
+    try {
+      await draw();
+    } catch (error) {
+      if (!element.isConnected || diagramState.get(element) !== key) return;
+      element.textContent = `图表语法错误：${error instanceof Error ? error.message : String(error)}`;
+      element.classList.add('diagram-error'); element.dataset.processed = 'true';
+    }
+  });
+  visibility.observe(element);
+  scheduleDiagram();
+
+  async function draw() {
     if (!element.isConnected || diagramState.get(element) !== key) return;
+    const cached = diagramCache.size && diagramCache.get(key + element.clientWidth);
+    if (cached) { showDiagram(element, cached); return; }
     await loadScript('itypora-mermaid', 'mermaid/mermaid.min.js');
     await document.fonts.ready;
     if (!element.isConnected || diagramState.get(element) !== key) return;
@@ -443,17 +514,22 @@ function renderDiagram(element: HTMLElement) {
     if (diagramCache.size > 64) diagramCache.delete(diagramCache.keys().next().value!);
     if (!element.isConnected || diagramState.get(element) !== key) return;
     showDiagram(element, result.svg);
-  }).catch((error: unknown) => {
-    if (!element.isConnected || diagramState.get(element) !== key) return;
-    // Text-only diagnostics: a bad diagram must not break its neighbours.
-    element.textContent = `图表语法错误：${error instanceof Error ? error.message : String(error)}`;
-    element.classList.add('diagram-error'); element.dataset.processed = 'true';
-  });
+  }
 }
 
-// Use the documented rendering adapter to avoid competing asynchronous renders.
+// Read the theme once, after insertion. Reading computed styles from each
+// Vditor adapter call would invalidate layout between successive blocks.
+function registerDiagrams() {
+  if (!inserted.size) return;
+  const config = diagramConfig();
+  for (const el of inserted) if (el.isConnected) renderDiagram(el, config);
+  inserted.clear();
+}
 Vditor.adapterRender.mermaidRenderAdapter.getElements = root => {
-  root.querySelectorAll<HTMLElement>('.language-mermaid').forEach(renderDiagram);
+  root.querySelectorAll<HTMLElement>('.language-mermaid').forEach(el => {
+    if (!inserted.size) queueMicrotask(registerDiagrams);
+    inserted.add(el);
+  });
   return document.createDocumentFragment().querySelectorAll('.language-mermaid');
 };
 
@@ -469,7 +545,9 @@ export function refreshRendering(editor: Vditor) {
       if (root.isConnected) decorateCodeBlocks(root);
     }, {once: true});
   }
-  document.querySelectorAll<HTMLElement>(`${previewSelector.split(', ').map(s => `${s} .language-mermaid`).join(', ')}`).forEach(renderDiagram);
+  const config = diagramConfig();
+  inserted.clear();
+  document.querySelectorAll<HTMLElement>(`${previewSelector.split(', ').map(s => `${s} .language-mermaid`).join(', ')}`).forEach(el => renderDiagram(el, config));
 }
 
 const measured = new WeakSet<HTMLElement>();
@@ -501,7 +579,7 @@ export function decorateRendering(root: HTMLElement) {
   root.querySelectorAll<HTMLElement>('[data-type="a"], [data-type="img"]').forEach(node => {
     const title = node.querySelector(':scope > .vditor-ir__marker--title')?.textContent?.trim().replace(/^["']|["']$/g, '');
     const label = node.querySelector<HTMLElement>(':scope > .vditor-ir__link, :scope > img');
-    if (label && title) label.title = title;
+    if (label && title && label.title !== title) label.title = title;
   });
   root.querySelectorAll('[data-type="footnotes-ref"]').forEach(el => el.classList.add('md-footnote'));
   root.querySelectorAll('[data-type="footnotes-block"]').forEach(el => el.classList.add('itypora-footnotes'));

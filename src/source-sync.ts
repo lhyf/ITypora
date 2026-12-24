@@ -11,20 +11,18 @@ export type Spot = { offset: number; y: number };
 const rendered = '.vditor-ir__preview, .vditor-wysiwyg__preview, [contenteditable="false"]';
 const keyLength = 16;
 
-function texts(block: Element): Text[] {
-  const result: Text[] = [];
+function* editableText(block: Element) {
   const walker = document.createTreeWalker(block, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT, {
     acceptNode: node => node instanceof Element ? node.matches(rendered) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_SKIP : NodeFilter.FILTER_ACCEPT
   });
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) result.push(node as Text);
-  return result;
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) yield node as Text;
 }
 
 // The words a block starts with.
 function head(block: Element) {
   if (block.matches('[data-type="toc-block"]')) return 'toc';
   let text = '';
-  for (const node of texts(block)) { text += words(node.data); if (text.length >= keyLength) break; }
+  for (const node of editableText(block)) { text += words(node.data); if (text.length >= keyLength) break; }
   return text || words([...block.querySelectorAll('img')].map(img => img.alt).join(''));
 }
 
@@ -58,7 +56,7 @@ export function previewSpot(write: HTMLElement, value: string): Spot {
   const index = caret ? blocks.findIndex(block => block.contains(caret.startContainer)) : -1;
   if (caret && rect && index >= 0 && rect.bottom > top && rect.top < bottom) {
     const { from, to } = range(index), segment = value.slice(from, to), node = caret.startContainer;
-    const nodes = texts(blocks[index]), at = node instanceof Text ? nodes.indexOf(node) : -1;
+    const nodes = [...editableText(blocks[index])], at = node instanceof Text ? nodes.indexOf(node) : -1;
     let offset = from;
     if (at >= 0) {
       // The text around the caret, at its occurrence in the block.
@@ -95,7 +93,7 @@ export function showInPreview(write: HTMLElement, value: string, spot: Spot) {
   const line = Math.max(0, value.slice(0, spot.offset).split('\n').length - 1);
   const index = blockAt(starts, line), block = blocks[index];
   const { from } = range(index);
-  const nodes = texts(block), text = nodes.map(node => node.data).join('');
+  const nodes = [...editableText(block)], text = nodes.map(node => node.data).join('');
   const lineBegin = Math.max(from, lineStart[line]), lineEnd = value.indexOf('\n', spot.offset);
   const before = spot.offset >= from ? value.slice(from, spot.offset) : '';
   const own = spot.offset >= lineBegin ? value.slice(lineBegin, spot.offset) : '';

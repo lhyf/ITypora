@@ -6,9 +6,9 @@ import { setupSidebarResize } from './sidebar';
 import { createPreferences } from './preferences';
 import { context as formatContext, formatEdit, tableLimits, type TableSize } from './formatting.mjs';
 import { formatRich } from './rich-format';
-import { installHtmlRendering, refreshRendering, decorateRendering, renderCodeMenu, installDocumentNavigation } from './rendering';
+import { installHtmlRendering, refreshRendering, decorateRendering, renderCodeMenu, installDocumentNavigation, discardPendingDiagrams, pauseDiagrams } from './rendering';
 import { clearCodeHighlights } from './code-editing';
-import { loadMathJax } from './mathjax';
+import './mathjax';
 import { createPreserver } from './preserve.mjs';
 import { previewSpot, showInPreview, showInSource, sourceSpot } from './source-sync';
 import { SourceEditor } from './source-editor';
@@ -122,6 +122,8 @@ let saved = '';
 let normalized = '';
 // Writes only the edited blocks back into the loaded Markdown.
 let preserver = createPreserver('');
+let initialMarkdown: (() => string) | undefined;
+let pristine: MutationObserver | undefined;
 // Source mode hides the rendered editor instead of destroying it: the settings it
 // was built with, the Markdown it showed and whether a theme change is pending.
 let editorSettings = '';
@@ -225,11 +227,28 @@ function currentFormatContext() {
 function syncView() {
   desktop?.view({ sidebar: !document.body.classList.contains('sidebar-hidden'), source: mode === 'source', focus: document.body.classList.contains('focus-mode'), typewriter: preferences.typewriter, statusbar: !document.body.classList.contains('status-hidden'), theme: localStorage.getItem('itypora-theme') || 'paper', editing: $('#preferences').hidden && !$<HTMLDialogElement>('#table-dialog').open && !zoomViewerOpen() && !loading, ...currentFormatContext() });
 }
-function flush() {
+function acceptMarkdown(value: string) {
+  if (initialMarkdown) {
+    normalized = initialMarkdown();
+    preserver.baseline(normalized);
+    initialMarkdown = undefined;
+  }
+  if (value === normalized) return false;
+  raw = preserver.merge(value);
+  normalized = value;
+  return true;
+}
+
+function flush(switching = false) {
   if (mode === 'source') source.flush();
   if (editorAlive && mode !== 'source') {
-    const value = editor.getValue();
-    if (value !== normalized) { raw = preserver.merge(value); normalized = value; sync(); }
+    // A synchronous switch can precede both Vditor's debounced input and
+    // MutationObserver delivery. Saving always reads the live editor.
+    if (switching && pristine) {
+      if (!pristine.takeRecords().some(affectsMarkdown)) return;
+      invalidateSnapshot();
+    }
+    if (acceptMarkdown(editor.getValue())) sync();
   }
 }
 function updatePreferences() {
@@ -262,6 +281,7 @@ function toast(message: string) {
   toastTimer = setTimeout(() => { $('#toast').hidden = true; }, 6500);
 }
 
+let countedText: string | undefined;
 function sync() {
   desktop?.update(raw, dirty());
   $('#dirty-dot').hidden = !dirty();
@@ -270,10 +290,12 @@ function sync() {
   document.title = `${dirty() ? '● ' : ''}${$('#document-name').textContent} — ITypora`;
   $('#save-status').textContent = dirty() ? '未保存' : '';
   $('#save-status').title = currentPath || '尚未保存';
-  const count = Array.from(raw.replace(/\s/g, '')).length;
-  $('#word-count').textContent = `${count.toLocaleString()} 字符`;
-  $('#word-count').title = `${count.toLocaleString()} 字符 · 点击查看统计`;
-  $('#word-count').textContent = `${wordCount().toLocaleString()} 词`;
+  if (countedText !== raw) {
+    countedText = raw;
+    const count = Array.from(raw.replace(/\s/g, '')).length;
+    $('#word-count').title = `${count.toLocaleString()} 字符 · 点击查看统计`;
+    $('#word-count').textContent = `${wordCount().toLocaleString()} 词`;
+  }
   clearTimeout(outlineTimer);
   outlineTimer = setTimeout(renderOutline, 180);
 }
@@ -286,11 +308,57 @@ function decorate() {
   if (writing) { writing.id = 'write'; writing.setAttribute('aria-label', 'Markdown 编辑器'); }
 }
 
-// Renders `raw` and records Lute's serialization of it as the save baseline.
+// Stop using the fast path as soon as the editable document changes. Chart
+// internals and syntax overlays are presentation, never Markdown input.
+const generated = '.vditor-ir__preview, .vditor-wysiwyg__preview, .itypora-code-overlay, .itypora-code-gutter';
+function affectsMarkdown(record: MutationRecord) {
+  const target = record.target;
+  if ((target instanceof Element ? target : target.parentElement)?.closest(generated)) return false;
+  if (record.type !== 'childList') return true;
+  // A syntax overlay is attached to the editable pre, not inside the preview.
+  // Ignore only whole generated widgets, never text inserted next to one.
+  return [...record.addedNodes, ...record.removedNodes].some(node =>
+    !(node instanceof Element && node.matches('.itypora-code-overlay, .itypora-code-gutter, .vditor-copy')));
+}
+function invalidateSnapshot() {
+  pristine?.disconnect();
+  pristine = undefined;
+}
+function needsDecoration(record: MutationRecord) {
+  const target = record.target;
+  if (!(target instanceof Element)) return true;
+  if (target.closest('.language-mermaid, .itypora-code-overlay, .itypora-code-gutter')) return false;
+  // Adding/removing plain text in a paragraph cannot change any of the
+  // preview widgets. Keep the full pass for structural and cross-block edits.
+  if (target.tagName === 'P' && !target.childElementCount && !target.classList.contains('itypora-image-only')) {
+    return [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType !== Node.TEXT_NODE);
+  }
+  return true;
+}
+function observeInitialDocument(writing: HTMLElement) {
+  invalidateSnapshot();
+  pristine = new MutationObserver(records => {
+    if (records.some(affectsMarkdown)) invalidateSnapshot();
+  });
+  pristine.observe(writing, { subtree: true, childList: true, characterData: true, attributes: true,
+    attributeFilter: ['href', 'src', 'alt', 'title', 'checked', 'start', 'align', 'data-type', 'data-subtype'] });
+}
+
 function renderDocument() {
+  invalidateSnapshot();
+  discardPendingDiagrams();
   editor.setValue(raw, true);
-  normalized = editor.getValue();
-  preserver = createPreserver(raw); preserver.baseline(normalized);
+  const { lute, ir, wysiwyg, currentMode } = editor.vditor;
+  const instant = currentMode === 'ir';
+  // setValue(..., true) already seeds undo synchronously via clearStack().
+  // Its second timer has input, counter and cache disabled on initial load.
+  clearTimeout(instant ? ir?.processTimeoutId : wysiwyg?.afterRenderTimeoutId);
+  // Capture the *original* markup before decorations. Mirror Vditor's
+  // getMarkdown() conversion only when we first have a value to compare.
+  const html = (instant ? ir : wysiwyg)!.element.innerHTML;
+  initialMarkdown = () => (instant ? lute.VditorIRDOM2Md(html) : lute.VditorDOM2Md(html)).replace(/\u00a0/g, ' ');
+  preserver = createPreserver(raw);
+  if (editorAlive) observeInitialDocument($('#write'));
 }
 const editorKey = (editing: typeof mode) => JSON.stringify([editing, preferences.typewriter, preferences.autoSpace, preferences.codeLineNumbers, preferences.tabSize]);
 
@@ -300,6 +368,9 @@ async function mountEditor() {
   const generation = ++editorGeneration;
   paddingObserver?.disconnect(); selection = null;
   renderingObserver?.disconnect();
+  invalidateSnapshot();
+  initialMarkdown = undefined;
+  discardPendingDiagrams();
   clearCodeHighlights();
   if (editorAlive) { editor.destroy(); editorAlive = false; }
   $('#editor').innerHTML = '';
@@ -320,8 +391,6 @@ async function mountEditor() {
       document.head.append(script);
     });
   }
-  // Typora's formula engine; fall back to Vditor's bundled KaTeX if it cannot load.
-  const mathEngine = await loadMathJax().then(() => 'MathJax' as const, () => 'KaTeX' as const);
   const editorMode = mode;
   await new Promise<void>((resolve) => {
     editor = new Vditor('editor', {
@@ -340,11 +409,12 @@ async function mountEditor() {
         delay: 120,
         theme: { current: 'light', path: new URL('./vendor/vditor/dist/css/content-theme', document.baseURI).href },
         markdown: { autoSpace: preferences.autoSpace, fixTermTypo: false, sanitize: true, gfmAutoLink: true, mark: true, sup: true, sub: true, toc: true, linkBase: desktop ? assetBase : '' },
-        hljs: { enable: true, lineNumber: preferences.codeLineNumbers, renderMenu: renderCodeMenu }, math: { engine: mathEngine, inlineDigit: true }
+        hljs: { enable: true, lineNumber: preferences.codeLineNumbers, renderMenu: renderCodeMenu }, math: { engine: 'MathJax', inlineDigit: true }
       },
       input(value) {
         if (loading || generation !== editorGeneration || mode === 'source') return;
-        if (value !== normalized) { raw = preserver.merge(value); normalized = value; }
+        invalidateSnapshot();
+        acceptMarkdown(value);
         decorate(); sync();
       },
       after() {
@@ -363,7 +433,12 @@ async function mountEditor() {
         paddingObserver = new MutationObserver(() => { if (writing.style.padding) writing.style.removeProperty('padding'); });
         paddingObserver.observe(writing, { attributes: true, attributeFilter: ['style'] });
         decorateRendering(writing);
-        renderingObserver = new MutationObserver(() => decorateRendering(writing));
+        observeInitialDocument(writing);
+        renderingObserver = new MutationObserver(records => {
+          // A single Mermaid layout can insert hundreds of temporary SVG
+          // nodes. None of them need Markdown block decoration.
+          if (records.some(needsDecoration)) decorateRendering(writing);
+        });
         renderingObserver.observe(writing, { childList: true, subtree: true });
         refreshRendering(editor);
         updatePreferences(); loading = false; resolve();
@@ -465,13 +540,13 @@ async function savePreferences(update: Partial<Preferences>) {
   else { Object.assign(preferences, update); updatePreferences(); }
 }
 
-async function run(work: () => Promise<void>) {
+async function run(work: () => Promise<void>, switching = false) {
   if (busy || loading) return;
   busy = true;
   // Everything after this point must reach `finally`, or `busy` would stay set.
   try {
     // Capture input synchronously; Vditor normally debounces its callback.
-    flush();
+    flush(switching);
     if (mode !== 'source') editor.disabled();
     source.readOnly = true;
     await work();
@@ -524,11 +599,15 @@ async function changeMode(next: typeof mode) {
     source.value = raw; sourceBase = raw;
     const spot = editorAlive ? previewSpot($('#write'), source.value) : null;
     mode = next;
+    pauseDiagrams(true);
+    $('#editor').inert = true;
     $('#editor').hidden = true; source.hidden = false;
     if (spot) showInSource(source, spot); else source.focus();
   } else {
     const spot = source.hidden ? null : sourceSpot(source);
     mode = next;
+    $('#editor').inert = false;
+    pauseDiagrams(false);
     if (editorAlive && editorSettings === editorKey(next)) {
       $('#editor').hidden = false; source.hidden = true;
       if (raw !== sourceBase) { loading = true; try { renderDocument(); } finally { loading = false; } decorate(); }
@@ -729,7 +808,7 @@ async function action(name: string, file?: File | string) {
       const theme = await desktop.importTheme();
       if (theme) { toast(theme.warnings.length ? theme.warnings.join('\n') : `已导入主题「${theme.name}」`); }
     }
-  });
+  }, name === 'source');
 }
 
 document.addEventListener('click', (event) => {
@@ -812,8 +891,10 @@ async function start() {
     mode = preferences.mode === 'wysiwyg' ? 'wysiwyg' : 'ir';
     if (initial.path || initial.dirty || initial.content) { currentPath = initial.path; raw = initial.content; saved = raw; recovered = initial.dirty; }
   }
+  // Resolve colors and custom CSS before laying out a large document.
+  applyTheme(preferences.theme);
   await mountEditor();
-  applyTheme(preferences.theme); renderFiles(); sync();
+  renderFiles(); sync(); syncView();
   if (pendingSettings) { const next = pendingSettings; pendingSettings = undefined; await applySettings(next); }
   if (openError) toast(openError);
   desktop?.ready();

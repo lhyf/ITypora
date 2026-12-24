@@ -44,6 +44,12 @@ button:disabled { opacity: .5; cursor: wait; }
 .icon-button:hover, .icon-button.active { color: var(--ink); background: var(--hover); }
 .editor-surface { flex: 1; min-height: 0; position: relative; background: var(--bg-color); color: var(--text-color); font-family: 'Segoe UI', 'Microsoft YaHei', sans-serif; --bg-color: var(--paper); --text-color: var(--ink); --md-char-color: #aaa; --meta-content-color: #888; --primary-color: var(--accent); --monospace: 'Cascadia Code', Consolas, monospace; }
 #editor { height: 100%; }
+/* Keep the rendered document's layout during a source round trip. The host
+   is inert and transparent, even if a theme makes a child explicitly visible. */
+#editor.vditor[hidden] {
+  display: flex !important; position: absolute; inset: 0;
+  visibility: hidden; opacity: 0; pointer-events: none;
+}
 .vditor { border: 0; background: transparent; border-radius: 0; --panel-background-color: var(--bg-color); --textarea-background-color: var(--bg-color); --border-color: var(--line); --toolbar-background-color: var(--bg-color); --toolbar-icon-color: var(--muted); --toolbar-icon-hover-color: var(--accent); }
 .vditor-toolbar { display: none; }
 .vditor-content, .vditor-ir, .vditor-wysiwyg { background: transparent; }
